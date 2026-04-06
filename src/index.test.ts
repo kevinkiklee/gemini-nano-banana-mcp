@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { slugify, sanitizeFilename, expandTilde, validateOutputDir, mimeToExtension, generateFilename, getUniqueFilepath, scanForSecrets, RateLimiter } from "./index.js";
+import { slugify, sanitizeFilename, expandTilde, validateOutputDir, mimeToExtension, generateFilename, getUniqueFilepath, scanForSecrets, RateLimiter, MODEL_MAP, callGemini } from "./index.js";
 import { homedir, tmpdir } from "node:os";
 import * as path from "node:path";
 import * as fs from "node:fs";
@@ -226,5 +226,98 @@ describe("RateLimiter", () => {
     limiter.record();
     vi.advanceTimersByTime(31 * 60 * 1000);
     expect(limiter.check()).toBeNull();
+  });
+});
+
+describe("MODEL_MAP", () => {
+  it("maps 'pro' to gemini-3-pro-image-preview", () => {
+    expect(MODEL_MAP.pro).toBe("gemini-3-pro-image-preview");
+  });
+  it("maps 'flash' to gemini-2.5-flash-image", () => {
+    expect(MODEL_MAP.flash).toBe("gemini-2.5-flash-image");
+  });
+  it("maps 'flash-2' to gemini-3.1-flash-image-preview", () => {
+    expect(MODEL_MAP["flash-2"]).toBe("gemini-3.1-flash-image-preview");
+  });
+});
+
+describe("callGemini", () => {
+  it("returns buffer and mimeType on success", async () => {
+    const fakeBase64 = Buffer.from("fake-image-data").toString("base64");
+    const mockClient = {
+      models: {
+        generateContent: vi.fn().mockResolvedValue({
+          candidates: [{
+            content: {
+              parts: [{
+                inlineData: { data: fakeBase64, mimeType: "image/png" },
+              }],
+            },
+          }],
+        }),
+      },
+    };
+    const result = await callGemini(
+      "A beautiful sunset",
+      { modelId: "gemini-3-pro-image-preview", aspectRatio: "1:1", imageSize: "1K", googleSearch: false },
+      mockClient as any,
+    );
+    expect(result.buffer).toBeInstanceOf(Buffer);
+    expect(result.mimeType).toBe("image/png");
+    expect(mockClient.models.generateContent).toHaveBeenCalledOnce();
+  });
+
+  it("throws on empty candidates (content blocked)", async () => {
+    const mockClient = {
+      models: { generateContent: vi.fn().mockResolvedValue({ candidates: [] }) },
+    };
+    await expect(
+      callGemini("bad prompt", { modelId: "gemini-3-pro-image-preview", aspectRatio: "1:1", imageSize: "1K", googleSearch: false }, mockClient as any),
+    ).rejects.toThrow("blocked");
+  });
+
+  it("throws on response with only text (model declined)", async () => {
+    const mockClient = {
+      models: {
+        generateContent: vi.fn().mockResolvedValue({
+          candidates: [{ content: { parts: [{ text: "I cannot generate that image." }] } }],
+        }),
+      },
+    };
+    await expect(
+      callGemini("bad prompt", { modelId: "gemini-3-pro-image-preview", aspectRatio: "1:1", imageSize: "1K", googleSearch: false }, mockClient as any),
+    ).rejects.toThrow("I cannot generate that image");
+  });
+
+  it("retries once on transient error then succeeds", async () => {
+    const fakeBase64 = Buffer.from("fake-image-data").toString("base64");
+    const mockClient = {
+      models: {
+        generateContent: vi.fn()
+          .mockRejectedValueOnce(Object.assign(new Error("Service Unavailable"), { status: 503 }))
+          .mockResolvedValueOnce({
+            candidates: [{ content: { parts: [{ inlineData: { data: fakeBase64, mimeType: "image/png" } }] } }],
+          }),
+      },
+    };
+    const result = await callGemini(
+      "A sunset",
+      { modelId: "gemini-3-pro-image-preview", aspectRatio: "1:1", imageSize: "1K", googleSearch: false },
+      mockClient as any,
+    );
+    expect(result.buffer).toBeInstanceOf(Buffer);
+    expect(mockClient.models.generateContent).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retry on 400 errors", async () => {
+    const mockClient = {
+      models: {
+        generateContent: vi.fn().mockRejectedValue(Object.assign(new Error("Bad Request"), { status: 400 })),
+      },
+    };
+    await expect(
+      callGemini("bad", { modelId: "gemini-3-pro-image-preview", aspectRatio: "1:1", imageSize: "1K", googleSearch: false }, mockClient as any),
+    ).rejects.toThrow("Bad Request");
+    expect(mockClient.models.generateContent).toHaveBeenCalledTimes(1);
   });
 });

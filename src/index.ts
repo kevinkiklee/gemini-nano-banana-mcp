@@ -2,6 +2,7 @@
 import * as path from "node:path";
 import * as fs from "node:fs/promises";
 import { homedir } from "node:os";
+import { GoogleGenAI } from "@google/genai";
 
 const HOME = homedir();
 
@@ -130,4 +131,92 @@ export async function getUniqueFilepath(dir: string, basename: string, ext: stri
       return candidate;
     }
   }
+}
+
+export const MODEL_MAP: Record<string, string> = {
+  pro: "gemini-3-pro-image-preview",
+  flash: "gemini-2.5-flash-image",
+  "flash-2": "gemini-3.1-flash-image-preview",
+};
+
+interface CallGeminiOptions {
+  modelId: string;
+  aspectRatio: string;
+  imageSize: string;
+  googleSearch: boolean;
+}
+
+interface CallGeminiResult {
+  buffer: Buffer;
+  mimeType: string;
+}
+
+function isTransientError(err: unknown): boolean {
+  if (err instanceof Error && "status" in err) {
+    const status = (err as any).status;
+    return status === 429 || status === 503;
+  }
+  if (err instanceof TypeError) return true;
+  return false;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export async function callGemini(
+  prompt: string,
+  options: CallGeminiOptions,
+  client: any,
+): Promise<CallGeminiResult> {
+  const { modelId, aspectRatio, imageSize, googleSearch } = options;
+
+  const makeRequest = () => {
+    const timeout = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("Gemini API timeout after 60s")), 60_000),
+    );
+    const request = client.models.generateContent({
+      model: modelId,
+      contents: prompt,
+      config: {
+        responseModalities: ["TEXT", "IMAGE"],
+        imageConfig: { aspectRatio, imageSize },
+        tools: googleSearch ? [{ googleSearch: {} }] : undefined,
+      },
+    });
+    return Promise.race([request, timeout]);
+  };
+
+  let response: any;
+  try {
+    response = await makeRequest();
+  } catch (err: unknown) {
+    if (isTransientError(err)) {
+      await delay(2000);
+      response = await makeRequest();
+    } else {
+      throw err;
+    }
+  }
+
+  const candidates = response?.candidates;
+  if (!candidates || candidates.length === 0) {
+    throw new Error("Image generation blocked by Gemini safety filters. Try rephrasing the prompt.");
+  }
+
+  const parts = candidates[0]?.content?.parts;
+  if (!parts || parts.length === 0) {
+    throw new Error("No content returned from Gemini API.");
+  }
+
+  const imagePart = parts.find((p: any) => p.inlineData);
+  if (!imagePart) {
+    const textPart = parts.find((p: any) => p.text);
+    const reason = textPart?.text ?? "Unknown reason";
+    throw new Error(`Model declined to generate image: ${reason}`);
+  }
+
+  const { data, mimeType } = imagePart.inlineData;
+  const buffer = Buffer.from(data, "base64");
+  return { buffer, mimeType: mimeType ?? "image/png" };
 }
