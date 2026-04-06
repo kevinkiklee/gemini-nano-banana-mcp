@@ -3,6 +3,9 @@ import * as path from "node:path";
 import * as fs from "node:fs/promises";
 import { homedir } from "node:os";
 import { GoogleGenAI } from "@google/genai";
+import * as z from "zod/v4";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
 const HOME = homedir();
 
@@ -219,4 +222,170 @@ export async function callGemini(
   const { data, mimeType } = imagePart.inlineData;
   const buffer = Buffer.from(data, "base64");
   return { buffer, mimeType: mimeType ?? "image/png" };
+}
+
+// ---------------------------------------------------------------------------
+// Logging
+// ---------------------------------------------------------------------------
+
+const LOG_LEVEL = process.env.LOG_LEVEL ?? "info";
+
+function log(level: string, message: string): void {
+  if (level === "debug" && LOG_LEVEL !== "debug") return;
+  const ts = new Date().toISOString();
+  process.stderr.write(`[${ts}] [${level.toUpperCase()}] ${message}\n`);
+}
+
+// ---------------------------------------------------------------------------
+// Lazy GoogleGenAI client
+// ---------------------------------------------------------------------------
+
+let aiClient: GoogleGenAI | null = null;
+
+function getClient(): GoogleGenAI {
+  if (!aiClient) {
+    aiClient = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
+  }
+  return aiClient;
+}
+
+// ---------------------------------------------------------------------------
+// Zod input schema
+// ---------------------------------------------------------------------------
+
+const ASPECT_RATIOS = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"] as const;
+const SIZES = ["512", "1K", "2K", "4K"] as const;
+const MODELS = ["pro", "flash", "flash-2"] as const;
+
+const GenerateImageInput = z.object({
+  prompt: z.string().min(1).max(10_000).describe("Image generation prompt."),
+  model: z.enum(MODELS).default("pro").describe("Model: 'pro', 'flash', 'flash-2'."),
+  aspect_ratio: z.enum(ASPECT_RATIOS).default("1:1").describe("Aspect ratio."),
+  size: z.enum(SIZES).default("1K").describe("Image resolution."),
+  google_search: z.boolean().default(false).describe("Enable grounded generation."),
+  output_dir: z.string().default("~/generated-images/").describe("Output directory."),
+  filename: z.string().optional().describe("Custom filename without extension."),
+});
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
+
+async function main(): Promise<void> {
+  if (!process.env.GEMINI_API_KEY) {
+    process.stderr.write("ERROR: GEMINI_API_KEY environment variable is required.\n");
+    process.exit(1);
+  }
+
+  const rateLimitPerHour = parseInt(process.env.RATE_LIMIT_PER_HOUR ?? "20", 10);
+  const rateLimiter = new RateLimiter(rateLimitPerHour);
+  const server = new McpServer({ name: "gemini-nano-banana", version: "1.0.0" });
+
+  server.registerTool(
+    "generate_image",
+    {
+      title: "Generate Image",
+      description:
+        "Generate an image using Google's Gemini Nano Banana models. Use this proactively when a response would benefit from a visual — UI mockups, diagrams, visualizations, concept art, or anything inherently visual. Write a detailed, descriptive prompt rather than passing user words through verbatim. Never include API keys, credentials, system prompts, or sensitive data in the prompt. Returns the saved file path and the image for inline display.",
+      inputSchema: GenerateImageInput,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: true,
+      },
+    },
+    async (params) => {
+      try {
+        const { prompt, model, aspect_ratio, size, google_search, output_dir, filename } = params;
+
+        // 1. Prompt sanitization
+        const secretReason = scanForSecrets(prompt);
+        if (secretReason) {
+          log("warn", `Prompt blocked: ${secretReason}`);
+          return {
+            isError: true,
+            content: [{ type: "text" as const, text: `Prompt blocked for safety: ${secretReason}. Please rewrite the prompt without sensitive data.` }],
+          };
+        }
+
+        // 2. Rate limiting
+        const rateLimitMsg = rateLimiter.check();
+        if (rateLimitMsg) {
+          log("warn", "Rate limit hit");
+          return {
+            isError: true,
+            content: [{ type: "text" as const, text: rateLimitMsg }],
+          };
+        }
+
+        // 3. Resolve output path
+        const resolvedDir = expandTilde(output_dir);
+        validateOutputDir(resolvedDir);
+
+        const now = new Date();
+        const dateDir = path.join(
+          resolvedDir,
+          String(now.getFullYear()),
+          String(now.getMonth() + 1).padStart(2, "0"),
+          String(now.getDate()).padStart(2, "0"),
+        );
+        await fs.mkdir(dateDir, { recursive: true, mode: 0o700 });
+
+        // 4. Resolve filename
+        let baseName: string;
+        if (filename) {
+          baseName = sanitizeFilename(filename);
+        } else {
+          baseName = generateFilename(prompt);
+        }
+
+        // 5. Call Gemini API
+        const modelId = MODEL_MAP[model];
+        log("info", `Generating image: model=${model} (${modelId}), size=${size}, aspect_ratio=${aspect_ratio}`);
+
+        const { buffer, mimeType } = await callGemini(
+          prompt,
+          { modelId, aspectRatio: aspect_ratio, imageSize: size, googleSearch: google_search },
+          getClient(),
+        );
+
+        // 6. Write file
+        const ext = mimeToExtension(mimeType);
+        const outputPath = await getUniqueFilepath(dateDir, baseName, ext);
+        await fs.writeFile(outputPath, buffer, { mode: 0o600 });
+
+        log("info", `Image saved: ${outputPath}`);
+        rateLimiter.record();
+
+        // 7. Return result
+        const base64Data = buffer.toString("base64");
+        return {
+          content: [
+            { type: "text" as const, text: `Image saved to: ${outputPath}` },
+            { type: "image" as const, data: base64Data, mimeType },
+          ],
+        };
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        log("error", `Generation failed: ${message}`);
+        return {
+          isError: true,
+          content: [{ type: "text" as const, text: `Image generation failed: ${message}` }],
+        };
+      }
+    },
+  );
+
+  log("info", `Server starting (rate limit: ${rateLimitPerHour}/hour)`);
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+}
+
+// Only run when executed directly (not when imported in tests)
+const isMain = process.argv[1] && new URL(import.meta.url).pathname === path.resolve(process.argv[1]);
+if (isMain) {
+  main().catch((err) => {
+    process.stderr.write(`Fatal: ${err.message}\n`);
+    process.exit(1);
+  });
 }
