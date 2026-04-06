@@ -91,6 +91,33 @@ export function scanForSecrets(prompt: string): string | null {
   return null;
 }
 
+const ONE_HOUR_MS = 60 * 60 * 1000;
+
+export class RateLimiter {
+  private timestamps: number[] = [];
+  private limit: number;
+
+  constructor(limit: number) {
+    this.limit = limit;
+  }
+
+  check(): string | null {
+    const now = Date.now();
+    this.timestamps = this.timestamps.filter((t) => now - t < ONE_HOUR_MS);
+    if (this.timestamps.length >= this.limit) {
+      const oldestInWindow = this.timestamps[0];
+      const msUntilSlot = ONE_HOUR_MS - (now - oldestInWindow);
+      const minutesUntil = Math.ceil(msUntilSlot / 60_000);
+      return `Rate limit reached (${this.limit}/hour). Try again in ~${minutesUntil} minutes.`;
+    }
+    return null;
+  }
+
+  record(): void {
+    this.timestamps.push(Date.now());
+  }
+}
+
 export async function getUniqueFilepath(dir: string, basename: string, ext: string): Promise<string> {
   let candidate = path.join(dir, `${basename}${ext}`);
   let counter = 0;

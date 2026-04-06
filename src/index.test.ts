@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { slugify, sanitizeFilename, expandTilde, validateOutputDir, mimeToExtension, generateFilename, getUniqueFilepath, scanForSecrets } from "./index.js";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { slugify, sanitizeFilename, expandTilde, validateOutputDir, mimeToExtension, generateFilename, getUniqueFilepath, scanForSecrets, RateLimiter } from "./index.js";
 import { homedir, tmpdir } from "node:os";
 import * as path from "node:path";
 import * as fs from "node:fs";
@@ -175,5 +175,56 @@ describe("scanForSecrets", () => {
   it("returns a descriptive reason string", () => {
     const result = scanForSecrets("My key is sk-test1234567890");
     expect(result).toContain("API key");
+  });
+});
+
+describe("RateLimiter", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("allows requests under the limit", () => {
+    const limiter = new RateLimiter(5);
+    for (let i = 0; i < 4; i++) {
+      limiter.record();
+    }
+    expect(limiter.check()).toBeNull();
+  });
+
+  it("blocks requests at the limit", () => {
+    const limiter = new RateLimiter(3);
+    for (let i = 0; i < 3; i++) {
+      limiter.record();
+    }
+    const result = limiter.check();
+    expect(result).not.toBeNull();
+    expect(result).toContain("Rate limit");
+  });
+
+  it("includes wait time in the error message", () => {
+    const limiter = new RateLimiter(1);
+    limiter.record();
+    const result = limiter.check();
+    expect(result).toMatch(/\d+ minutes/);
+  });
+
+  it("allows requests after the window expires", () => {
+    const limiter = new RateLimiter(1);
+    limiter.record();
+    expect(limiter.check()).not.toBeNull();
+    vi.advanceTimersByTime(61 * 60 * 1000);
+    expect(limiter.check()).toBeNull();
+  });
+
+  it("prunes old entries on check", () => {
+    const limiter = new RateLimiter(2);
+    limiter.record();
+    vi.advanceTimersByTime(30 * 60 * 1000);
+    limiter.record();
+    vi.advanceTimersByTime(31 * 60 * 1000);
+    expect(limiter.check()).toBeNull();
   });
 });
