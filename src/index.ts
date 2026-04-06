@@ -65,6 +65,32 @@ export function generateFilename(prompt: string): string {
   return `${slug}-${ts}`;
 }
 
+const SECRET_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
+  { pattern: /sk-[a-zA-Z0-9]{10,}/, reason: "Possible API key detected (sk- prefix)" },
+  { pattern: /AIza[a-zA-Z0-9_-]{10,}/, reason: "Possible Google API key detected (AIza prefix)" },
+  { pattern: /ghp_[a-zA-Z0-9]{10,}/, reason: "Possible GitHub token detected (ghp_ prefix)" },
+  { pattern: /gho_[a-zA-Z0-9]{10,}/, reason: "Possible GitHub OAuth token detected (gho_ prefix)" },
+  { pattern: /xoxb-[a-zA-Z0-9-]+/, reason: "Possible Slack bot token detected (xoxb- prefix)" },
+  { pattern: /xoxp-[a-zA-Z0-9-]+/, reason: "Possible Slack user token detected (xoxp- prefix)" },
+  { pattern: /\$[A-Z_]{2,}/, reason: "Environment variable reference detected ($VAR)" },
+  { pattern: /\$\{[A-Z_]+\}/, reason: "Environment variable reference detected (${VAR})" },
+  { pattern: /process\.env\./, reason: "process.env reference detected" },
+  { pattern: /\.ssh\//, reason: "Sensitive path detected (.ssh/)" },
+  { pattern: /\.env\b/, reason: "Sensitive file reference detected (.env)" },
+  { pattern: /credentials\b/i, reason: "Sensitive file reference detected (credentials)" },
+  { pattern: /\/etc\/shadow/, reason: "Sensitive system file reference detected (/etc/shadow)" },
+  { pattern: /[A-Za-z0-9+/=]{101,}/, reason: "Possible embedded base64 data detected (>100 chars)" },
+];
+
+export function scanForSecrets(prompt: string): string | null {
+  for (const { pattern, reason } of SECRET_PATTERNS) {
+    if (pattern.test(prompt)) {
+      return reason;
+    }
+  }
+  return null;
+}
+
 export async function getUniqueFilepath(dir: string, basename: string, ext: string): Promise<string> {
   let candidate = path.join(dir, `${basename}${ext}`);
   let counter = 0;

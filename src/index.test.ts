@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { slugify, sanitizeFilename, expandTilde, validateOutputDir, mimeToExtension, generateFilename, getUniqueFilepath } from "./index.js";
+import { slugify, sanitizeFilename, expandTilde, validateOutputDir, mimeToExtension, generateFilename, getUniqueFilepath, scanForSecrets } from "./index.js";
 import { homedir, tmpdir } from "node:os";
 import * as path from "node:path";
 import * as fs from "node:fs";
@@ -119,5 +119,61 @@ describe("getUniqueFilepath", () => {
     const result = await getUniqueFilepath(dir, "test-image", ".png");
     expect(result).toBe(path.join(dir, "test-image-3.png"));
     fs.rmSync(dir, { recursive: true });
+  });
+});
+
+describe("scanForSecrets", () => {
+  it("returns null for clean prompts", () => {
+    expect(scanForSecrets("A beautiful mountain sunset with orange and purple sky")).toBeNull();
+  });
+  it("detects OpenAI API key prefix sk-", () => {
+    expect(scanForSecrets("Generate an image with sk-abc123def456")).not.toBeNull();
+  });
+  it("detects Google API key prefix AIza", () => {
+    expect(scanForSecrets("My key is AIzaSyB1234567890")).not.toBeNull();
+  });
+  it("detects GitHub token prefix ghp_", () => {
+    expect(scanForSecrets("Use ghp_xxxxxxxxxxxx")).not.toBeNull();
+  });
+  it("detects GitHub OAuth token prefix gho_", () => {
+    expect(scanForSecrets("Token is gho_xxxxxxxxxxxx")).not.toBeNull();
+  });
+  it("detects Slack token prefix xoxb-", () => {
+    expect(scanForSecrets("Slack token xoxb-123-456")).not.toBeNull();
+  });
+  it("detects Slack user token prefix xoxp-", () => {
+    expect(scanForSecrets("User token xoxp-123-456")).not.toBeNull();
+  });
+  it("detects $ENV_VAR references", () => {
+    expect(scanForSecrets("Use $GEMINI_API_KEY here")).not.toBeNull();
+  });
+  it("detects ${ENV_VAR} references", () => {
+    expect(scanForSecrets("Use ${SECRET_TOKEN} here")).not.toBeNull();
+  });
+  it("detects process.env references", () => {
+    expect(scanForSecrets("The value of process.env.API_KEY")).not.toBeNull();
+  });
+  it("detects .ssh/ paths", () => {
+    expect(scanForSecrets("Read from .ssh/id_rsa")).not.toBeNull();
+  });
+  it("detects .env file references", () => {
+    expect(scanForSecrets("Contents of .env file")).not.toBeNull();
+  });
+  it("detects credentials file references", () => {
+    expect(scanForSecrets("Load from credentials.json")).not.toBeNull();
+  });
+  it("detects /etc/shadow references", () => {
+    expect(scanForSecrets("Read /etc/shadow")).not.toBeNull();
+  });
+  it("detects long base64 blocks (>100 chars)", () => {
+    const b64 = "A".repeat(101);
+    expect(scanForSecrets(`Embed this: ${b64}`)).not.toBeNull();
+  });
+  it("allows short base64-like strings", () => {
+    expect(scanForSecrets("The color code is AABBCCDD")).toBeNull();
+  });
+  it("returns a descriptive reason string", () => {
+    const result = scanForSecrets("My key is sk-test1234567890");
+    expect(result).toContain("API key");
   });
 });
