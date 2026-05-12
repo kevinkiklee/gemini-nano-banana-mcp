@@ -22,8 +22,9 @@ Shared libraries in `src/`, server entry points in `src/server/`:
 - `src/utils.ts` — File/path utilities (slugify, sanitize, expand, unique filepath)
 - `src/secret-patterns.ts` — `SECRET_PATTERNS` constant (~28 regexes)
 - `src/security.ts` — `scanForSecrets`, `RateLimiter` class
-- `src/sanitize.ts` — `quarantineModelText` for untrusted model output (returns `void` by design)
-- `src/gemini.ts` — MODEL_MAP, callGemini wrapper, lazy client singleton, resetClient
+- `src/sanitize.ts` — `quarantineModelText` (untrusted model output) and `safeErrorMessage` (error-message allowlist for MCP tool output)
+- `src/gemini.ts` — MODEL_MAP, MODEL_KEYS, callGemini wrapper, lazy client singleton, resetClient
+- `src/gemini-retry.ts` — isTransientError, isOverloaded, backoffDelayMs, MAX_ATTEMPTS (retry primitives)
 - `src/gemini-types.ts` — Gemini API type definitions (options, result, response shapes, GeminiClient)
 - `src/server/server.ts` — `log()`, Zod schema, ToolResult type, `createMcpServer()` factory
 - `src/server/handler.ts` — `handleGenerateImage()` pure tool handler

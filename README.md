@@ -5,7 +5,8 @@ A global MCP (Model Context Protocol) server that gives Claude Code the ability 
 ## Features
 
 - **Multi-model support** — Choose between Pro (highest quality), Flash (cheapest), and Flash-2 (balanced)
-- **Prompt sanitization** — 18 regex patterns block API keys, tokens, env vars, and other sensitive data before they reach Google's servers
+- **Prompt sanitization** — 28 regex patterns block API keys, tokens, env vars, PEM blocks, DB connection strings, JWTs, and other sensitive data before they reach Google's servers
+- **Output safety filter** — Model-returned text and SDK error messages are quarantined so they can never leak into MCP tool output (the LLM-trusted channel)
 - **Rate limiting** — Configurable sliding-window limiter (default: 20 requests/hour)
 - **Date-bucketed output** — Images saved to `~/generated-images/YYYY/MM/DD/` with collision-safe filenames
 - **Inline display** — Returns images as base64 for inline rendering in Claude Code, plus saves to disk
@@ -215,13 +216,13 @@ curl http://localhost:3000/health
 # {"status":"ok","sessions":0,"uptime":1.234}
 ```
 
-To persist generated images outside the container, mount a volume:
+To persist generated images outside the container, mount a volume. The default `output_dir` (`~/generated-images/`) resolves to `/home/node/generated-images` inside the container:
 
 ```bash
 docker run -p 3000:3000 \
   -e GEMINI_API_KEY=<your-gemini-api-key> \
   -e MCP_AUTH_TOKEN=<a-secret-token> \
-  -v $(pwd)/output:/home/node/app/generated-images \
+  -v $(pwd)/output:/home/node/generated-images \
   gemini-nano-banana-mcp
 ```
 
@@ -396,13 +397,13 @@ Generates an image using Google Gemini and returns it inline with a saved file p
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `prompt` | string | *(required)* | Image generation prompt (1-10,000 chars) |
+| `prompt` | string | *(required)* | Image generation prompt (1-10,000 chars). Prompts containing detected secrets are blocked. |
 | `model` | `"pro"` \| `"flash"` \| `"flash-2"` | `"pro"` | Model selection (see below) |
 | `aspect_ratio` | string | `"1:1"` | One of: `1:1`, `2:3`, `3:2`, `3:4`, `4:3`, `4:5`, `5:4`, `9:16`, `16:9`, `21:9` |
-| `size` | `"512"` \| `"1K"` \| `"2K"` \| `"4K"` | `"1K"` | Output resolution |
+| `size` | `"512"` \| `"1K"` \| `"2K"` \| `"4K"` | `"1K"` | Output resolution. `512` is fastest/cheapest; `4K` is highest fidelity. |
 | `google_search` | boolean | `false` | Enable grounded generation via Google Search |
-| `output_dir` | string | `"~/generated-images/"` | Output directory (must be within `$HOME`) |
-| `filename` | string | *(auto)* | Custom filename without extension |
+| `output_dir` | string | `"~/generated-images/"` | Output directory. **Must resolve to a path within `$HOME`** — paths outside `$HOME` (e.g. `/tmp`, `/etc`) are rejected. `~/` is expanded; relative paths are resolved from the current working directory. |
+| `filename` | string | *(auto)* | Custom filename without extension. 1-200 chars; must contain at least one alphanumeric. Path separators, `..`, and control characters are stripped. |
 
 ### Models
 
@@ -414,9 +415,9 @@ Generates an image using Google Gemini and returns it inline with a saved file p
 
 **Cost tip:** Use `model="flash"` and `size="512"` for quick drafts. Reserve `model="pro"` and larger sizes for final output.
 
-## Security
-
-- **Prompt sanitization** — 18 regex patterns scan every prompt for API keys (OpenAI, Google, AWS, Stripe, Anthropic, GitHub), tokens (Slack, GitLab), env vars, sensitive paths, and base64 blobs. Matching prompts are blocked with an error.
+- **Prompt sanitization** — 28 regex patterns scan every prompt for API keys (OpenAI, Google, AWS, Stripe, Anthropic, GitHub), tokens (Slack, GitLab, JWT, Bearer), PEM private keys, DB connection strings with embedded credentials, env vars, sensitive paths, and long base64 blobs. Matching prompts are blocked with an error.
+- **Untrusted-output quarantine** — Text that Gemini returns in place of an image is sanitized (ANSI/control chars/bidi overrides stripped) and only logged — never embedded into tool output, where the calling LLM would treat it as trusted context.
+- **Error-message allowlist** — Only static error strings thrown by our own code reach the MCP channel. Raw SDK exception messages and non-`Error` rejections are replaced with a generic placeholder and logged separately.
 - **Timing-safe auth** — Bearer token comparison uses `crypto.timingSafeEqual` to prevent timing oracle attacks.
 - **Request body limits** — POST bodies are capped at 1 MB to prevent out-of-memory denial-of-service.
 - **HTTP request timeouts** — 30-second request timeout prevents Slowloris-style connection exhaustion.
@@ -432,6 +433,7 @@ Generates an image using Google Gemini and returns it inline with a saved file p
 
 ```bash
 pnpm build          # Compile TypeScript to dist/
+pnpm typecheck      # Type-check without emitting (CI gate)
 pnpm dev            # Run stdio transport with tsx (no build needed)
 pnpm dev:http       # Run HTTP transport with tsx (no build needed)
 pnpm serve          # Run HTTP transport from compiled dist/
@@ -443,7 +445,7 @@ pnpm test:coverage  # Run tests with coverage report
 ### Development workflow
 
 1. **Edit** source modules under `src/`
-2. **Test** with `pnpm test` — 138 tests cover utilities, sanitization, rate limiting, API wrapper, tool handler, and full HTTP integration
+2. **Test** with `pnpm test` — 175+ tests cover utilities, sanitization, rate limiting, API wrapper, tool handler, and full HTTP integration
 3. **Build** with `pnpm build` — required before the registered MCP server picks up changes
 4. **Restart** Claude Code to reload the MCP server with your changes
 
@@ -462,11 +464,14 @@ This opens a web UI where you can call `generate_image` directly and inspect the
 ```
 src/
   utils.ts              File/path utilities (slugify, sanitize, expand, unique filepath)
-  security.ts           Prompt secret scanning (18 patterns), RateLimiter class
+  secret-patterns.ts    Single source of truth for credential-shape regexes
+  security.ts           scanForSecrets, RateLimiter class
+  sanitize.ts           quarantineModelText + safeErrorMessage (untrusted-output filters)
   gemini.ts             MODEL_MAP, callGemini wrapper, lazy client singleton, resetClient
-  gemini-types.ts       Gemini API type definitions (options, result, response shapes)
+  gemini-types.ts       Gemini API type definitions
   utils.test.ts
   security.test.ts
+  sanitize.test.ts
   gemini.test.ts
   server/
     server.ts           log(), Zod schema, ToolResult type, createMcpServer() factory

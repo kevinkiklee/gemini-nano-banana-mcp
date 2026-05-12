@@ -4,7 +4,7 @@
 import * as z from "zod/v4";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { RateLimiter } from "../security.js";
-import { getClient, type GeminiClient } from "../gemini.js";
+import { getClient, MODEL_KEYS, type GeminiClient } from "../gemini.js";
 import { handleGenerateImage } from "./handler.js";
 
 // ---------------------------------------------------------------------------
@@ -30,16 +30,15 @@ export function log(level: string, message: string): void {
 
 const ASPECT_RATIOS = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"] as const;
 const SIZES = ["512", "1K", "2K", "4K"] as const;
-const MODELS = ["pro", "flash", "flash-2"] as const;
 
 export const GenerateImageInput = z.object({
   prompt: z.string().min(1).max(10_000).describe("Image generation prompt."),
-  model: z.enum(MODELS).default("pro").describe("Model: 'pro', 'flash', 'flash-2'."),
+  model: z.enum(MODEL_KEYS).default("pro").describe(`Model key — one of: ${MODEL_KEYS.join(", ")}.`),
   aspect_ratio: z.enum(ASPECT_RATIOS).default("1:1").describe("Aspect ratio."),
   size: z.enum(SIZES).default("1K").describe("Image resolution."),
   google_search: z.boolean().default(false).describe("Enable grounded generation."),
-  output_dir: z.string().default("./generated-images/").describe("Output directory."),
-  filename: z.string().optional().describe("Custom filename without extension."),
+  output_dir: z.string().default("~/generated-images/").describe("Output directory (must resolve to a path within $HOME)."),
+  filename: z.string().optional().describe("Custom filename without extension (1-200 chars, alphanumeric required)."),
 });
 
 export type GenerateImageParams = z.infer<typeof GenerateImageInput>;

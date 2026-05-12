@@ -30,3 +30,35 @@ export function quarantineModelText(raw: string | undefined, logger: LogFn): voi
     logger("warn", "Failed to quarantine model text");
   }
 }
+
+// Allowlist of known-safe error message prefixes thrown by our own code. Any
+// caught error with a `.message` starting with one of these is passed through
+// to MCP tool output verbatim; anything else (SDK errors, syscall errors with
+// embedded paths from outside our trust boundary, raw rejection strings, etc.)
+// is replaced with a generic message and only the raw text is logged.
+const SAFE_ERROR_PREFIXES = [
+  "Gemini API timeout",
+  "Image model is currently overloaded",
+  "Image generation blocked by Gemini safety filters",
+  "No content returned from Gemini API",
+  "Model did not return an image",
+  "No image data returned",
+  "Filename must",
+  "Output directory must be within",
+  "Too many filename collisions",
+  "Rate limit reached",
+] as const;
+
+/**
+ * Return a message safe to embed in MCP tool output. If `raw` matches a known
+ * static prefix from our own throws, pass it through; otherwise log the raw
+ * text and return a generic placeholder. Treat all caught errors as untrusted
+ * unless they're explicitly allowlisted — the cost of a less-helpful error
+ * message is small compared with leaking SDK / prompt-injection content into
+ * the LLM-trusted MCP channel.
+ */
+export function safeErrorMessage(raw: string, logger: LogFn): string {
+  if (SAFE_ERROR_PREFIXES.some((p) => raw.startsWith(p))) return raw;
+  logger("error", `Suppressed unsafe error message: ${raw.slice(0, MAX_LEN)}`);
+  return "Image generation failed due to an internal error. Check server logs.";
+}

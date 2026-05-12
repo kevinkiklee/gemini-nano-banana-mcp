@@ -202,12 +202,29 @@ describe("handleGenerateImage — guards", () => {
     expect((result.content[0] as { text: string }).text).toContain("Filename must be");
   });
 
-  it("returns an error result when Gemini throws", async () => {
+  it("returns a generic error result and suppresses untrusted SDK error text", async () => {
     const rateLimiter = new RateLimiter(10);
     const client = makeFailingClient(new Error("upstream on fire"));
     const result = await handleGenerateImage(makeParams(), rateLimiter, () => client);
     expect(result.isError).toBe(true);
-    expect((result.content[0] as { text: string }).text).toContain("upstream on fire");
+    const text = (result.content[0] as { text: string }).text;
+    // SDK error message must NOT leak into MCP tool output.
+    expect(text).not.toContain("upstream on fire");
+    expect(text).toContain("internal error");
+  });
+
+  it("passes through known-safe error messages from callGemini", async () => {
+    const rateLimiter = new RateLimiter(10);
+    const client: GeminiClient = {
+      models: {
+        generateContent: vi.fn().mockResolvedValue({
+          candidates: [{ content: { parts: [{ text: "I won't" }] } }],
+        }),
+      },
+    };
+    const result = await handleGenerateImage(makeParams(), rateLimiter, () => client);
+    expect(result.isError).toBe(true);
+    expect((result.content[0] as { text: string }).text).toContain("Model did not return an image");
   });
 
   it("returns an error result when Gemini returns no candidates", async () => {
@@ -301,14 +318,16 @@ describe("log", () => {
 // ---------------------------------------------------------------------------
 
 describe("handleGenerateImage — non-Error rejections", () => {
-  it("handles a non-Error rejection from Gemini (String(err) branch)", async () => {
+  it("returns a generic error for non-Error rejections without leaking the raw value", async () => {
     const rateLimiter = new RateLimiter(10);
     const client: GeminiClient = {
       models: { generateContent: vi.fn().mockRejectedValue("raw string rejection") },
     };
     const result = await handleGenerateImage(makeParams(), rateLimiter, () => client);
     expect(result.isError).toBe(true);
-    // The catch block should call String(err) since "raw string rejection" is not an Error instance.
-    expect((result.content[0] as { text: string }).text).toContain("raw string rejection");
+    const text = (result.content[0] as { text: string }).text;
+    // String(err) of an untrusted SDK rejection must not leak through.
+    expect(text).not.toContain("raw string rejection");
+    expect(text).toContain("internal error");
   });
 });

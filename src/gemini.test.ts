@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { MODEL_MAP, MAX_ATTEMPTS, backoffDelayMs, callGemini, isTransientError, getClient, resetClient } from "./gemini.js";
+import { MODEL_MAP, MODEL_KEYS, MAX_ATTEMPTS, backoffDelayMs, callGemini, isTransientError, getClient, resetClient } from "./gemini.js";
 
 describe("MODEL_MAP", () => {
   it("maps 'pro' to gemini-3-pro-image-preview", () => {
@@ -10,6 +10,13 @@ describe("MODEL_MAP", () => {
   });
   it("maps 'flash-2' to gemini-3.1-flash-image-preview", () => {
     expect(MODEL_MAP["flash-2"]).toBe("gemini-3.1-flash-image-preview");
+  });
+});
+
+describe("MODEL_KEYS", () => {
+  it("stays in sync with MODEL_MAP — the Zod schema in server.ts derives from this", () => {
+    expect(MODEL_KEYS).toEqual(Object.keys(MODEL_MAP));
+    expect(MODEL_KEYS.length).toBeGreaterThan(0);
   });
 });
 
@@ -252,6 +259,45 @@ describe("callGemini", () => {
     };
     await expect(callGemini("test", defaultOpts, mockClient as any)).rejects.toThrow("No content");
   });
+
+  it("uses the default no-op logger when none is passed (success path)", async () => {
+    // Exercises the default-parameter branch; no assertions beyond it not throwing.
+    const fakeBase64 = Buffer.from("fake").toString("base64");
+    const mockClient = {
+      models: {
+        generateContent: vi.fn().mockResolvedValue({
+          candidates: [{ content: { parts: [{ inlineData: { data: fakeBase64, mimeType: "image/png" } }] } }],
+        }),
+      },
+    };
+    const result = await callGemini("test", defaultOpts, mockClient as any);
+    expect(result.buffer).toBeInstanceOf(Buffer);
+  });
+
+  it("uses the default no-op logger when none is passed (text-quarantine path)", async () => {
+    // Forces a code path that actually invokes the logger (via quarantineModelText)
+    // so the default `() => {}` is exercised in function coverage.
+    const mockClient = {
+      models: {
+        generateContent: vi.fn().mockResolvedValue({
+          candidates: [{ content: { parts: [{ text: "I cannot." }] } }],
+        }),
+      },
+    };
+    await expect(callGemini("test", defaultOpts, mockClient as any))
+      .rejects.toThrow("Model did not return an image");
+  });
+
+  it("throws a fallback error when the SDK resolves with an undefined response", async () => {
+    // Pathological mock — covers the defensive `if (!response)` guard so a
+    // refactor that drops the null check can't silently let `undefined` flow
+    // into the destructuring of `candidates`.
+    const mockClient = {
+      models: { generateContent: vi.fn().mockResolvedValue(undefined) },
+    };
+    await expect(callGemini("test", defaultOpts, mockClient as any))
+      .rejects.toThrow("Gemini API failed without response");
+  });
 });
 
 describe("getClient", () => {
@@ -318,6 +364,11 @@ describe("isTransientError", () => {
   it("returns false for non-error values", () => {
     expect(isTransientError("string error")).toBe(false);
     expect(isTransientError(null)).toBe(false);
+  });
+  it("returns true when only the error message references 503 / UNAVAILABLE", () => {
+    // Some SDK paths wrap upstream JSON without copying status to the Error.
+    expect(isTransientError(new Error("Service code: 503"))).toBe(true);
+    expect(isTransientError(new Error('{"code":"UNAVAILABLE"}'))).toBe(true);
   });
 });
 

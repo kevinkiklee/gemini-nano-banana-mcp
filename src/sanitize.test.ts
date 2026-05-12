@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { quarantineModelText } from "./sanitize.js";
+import { quarantineModelText, safeErrorMessage } from "./sanitize.js";
 
 describe("quarantineModelText", () => {
   it("returns void and does not surface the raw text (caller cannot leak it)", () => {
@@ -56,5 +56,42 @@ describe("quarantineModelText", () => {
     const debugCall = log.mock.calls.find((c) => c[0] === "debug");
     expect(debugCall?.[1]).toContain("… [truncated]");
     expect(debugCall?.[1].length).toBeLessThanOrEqual("Quarantined model text: ".length + 500 + "… [truncated]".length);
+  });
+
+  it("falls back to a generic warn log if sanitization itself throws", () => {
+    const log = vi.fn();
+    // Force a synchronous exception inside the replace chain. The function's
+    // catch is defensive — it must never propagate, because the caller is
+    // already in an error path.
+    const evil = { replace: () => { throw new Error("boom"); } } as unknown as string;
+    quarantineModelText(evil, log);
+    expect(log).toHaveBeenCalledWith("warn", "Failed to quarantine model text");
+  });
+});
+
+describe("safeErrorMessage", () => {
+  it("passes through allowlisted error messages", () => {
+    const log = vi.fn();
+    expect(safeErrorMessage("Gemini API timeout after 60s", log)).toBe("Gemini API timeout after 60s");
+    expect(safeErrorMessage("Filename must be 1-200 characters", log)).toBe("Filename must be 1-200 characters");
+    expect(safeErrorMessage("Rate limit reached (20/hour). Try again in ~30 minutes.", log))
+      .toContain("Rate limit reached");
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("replaces unknown error messages with a generic placeholder and logs the raw", () => {
+    const log = vi.fn();
+    const result = safeErrorMessage("ECONNREFUSED 127.0.0.1:443 from upstream SDK", log);
+    expect(result).not.toContain("ECONNREFUSED");
+    expect(result).toContain("internal error");
+    expect(log).toHaveBeenCalledWith("error", expect.stringContaining("Suppressed unsafe error message"));
+  });
+
+  it("truncates the logged raw message to 500 chars", () => {
+    const log = vi.fn();
+    const raw = "untrusted text " + "x".repeat(1000);
+    safeErrorMessage(raw, log);
+    const logged = log.mock.calls[0][1];
+    expect(logged.length).toBeLessThanOrEqual("Suppressed unsafe error message: ".length + 500);
   });
 });

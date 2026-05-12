@@ -8,6 +8,10 @@ export default defineConfig({
       include: ["src/**/*.ts"],
       exclude: [
         "src/**/*.test.ts",
+        // Pure type definitions — no executable code to cover.
+        "src/gemini-types.ts",
+        // Entry-point shims that only run when `import.meta.url === argv[1]`;
+        // covered by integration tests via the factories they call.
         "src/server/index.ts",
         "src/server/http.ts",
         "dist/**",
@@ -23,6 +27,7 @@ export default defineConfig({
         "src/security.ts": { lines: 100, branches: 95, functions: 100, statements: 100 },
         "src/gemini.ts": { lines: 100, branches: 95, functions: 100, statements: 100 },
         "src/utils.ts": { lines: 100, branches: 95, functions: 100, statements: 100 },
+        "src/sanitize.ts": { lines: 100, branches: 90, functions: 100, statements: 100 },
       },
     },
   },

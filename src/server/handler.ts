@@ -9,6 +9,7 @@ import {
   generateFilename, mimeToExtension, getUniqueFilepath,
 } from "../utils.js";
 import { callGemini, MODEL_MAP, type GeminiClient } from "../gemini.js";
+import { safeErrorMessage } from "../sanitize.js";
 import { log } from "./server.js";
 import type { GenerateImageParams, ToolResult } from "./server.js";
 
@@ -84,8 +85,8 @@ export async function handleGenerateImage(
       ],
     };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    log("error", `Generation failed: ${message}`);
-    return errorResult(`Image generation failed: ${message}`);
+    const raw = err instanceof Error ? err.message : String(err);
+    log("error", `Generation failed: ${raw}`);
+    return errorResult(`Image generation failed: ${safeErrorMessage(raw, log)}`);
   }
 }

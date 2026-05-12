@@ -11,14 +11,16 @@
   ],
   "scripts": {
     "build": "tsc",
+    "typecheck": "tsc --noEmit",
     "dev": "tsx src/server/index.ts",
     "dev:http": "tsx src/server/http.ts",
     "serve": "node dist/server/http.js",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "prepublishOnly": "pnpm build"
+    "prepublishOnly": "pnpm typecheck && pnpm test && pnpm build"
   },
+  "packageManager": "pnpm@9.15.0",
   "keywords": [
     "mcp",
     "model-context-protocol",
@@ -30,7 +32,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/kevinkiklee/gemini-nano-banana-mcp.git"
+    "url": "git+https://github.com/kevinkiklee/gemini-nano-banana-mcp.git"
   },
   "homepage": "https://github.com/kevinkiklee/gemini-nano-banana-mcp#readme",
   "bugs": {

@@ -414,6 +414,25 @@ describe("shutdown", () => {
     expect(calls.some((c) => typeof c === "string" && c.includes("SIGINT"))).toBe(true);
   });
 
+  it("closes active sessions before stopping the server", async () => {
+    const { baseUrl, server, close } = await startServer({ getClient: makeFakeGeminiClient });
+    const transport = new StreamableHTTPClientTransport(new URL(`${baseUrl}/mcp`));
+    const client = new Client({ name: "test-client", version: "0.0.1" });
+    try {
+      await client.connect(transport);
+      expect(sessions.size).toBe(1);
+      const exit = vi.fn();
+      shutdown(server, "SIGTERM", exit);
+      await new Promise<void>((resolve) => setTimeout(resolve, 50));
+      // The session map should have been cleared by the shutdown loop.
+      expect(sessions.size).toBe(0);
+      expect(exit).toHaveBeenCalledWith(0);
+    } finally {
+      await client.close().catch(() => {});
+      await close().catch(() => {});
+    }
+  });
+
   it("hard-exits with code 1 after timeout when server.close stalls", async () => {
     vi.useFakeTimers();
     // Create a server but don't start it — server.close() will call back
@@ -452,6 +471,34 @@ describe("body size limit", () => {
     } finally {
       await close();
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// readBody direct unit tests — covers branches that the integration test
+// can't trigger (post-rejection chunks, stream-level error events).
+// ---------------------------------------------------------------------------
+
+describe("readBody", () => {
+  it("rejects on a stream error event", async () => {
+    const req = Readable.from([]) as unknown as IncomingMessage;
+    const promise = readBody(req);
+    req.emit("error", new Error("stream blew up"));
+    await expect(promise).rejects.toThrow("stream blew up");
+  });
+
+  it("ignores additional chunks once it has already rejected for size", async () => {
+    // Build a custom Readable that pushes a too-large chunk followed by
+    // another chunk after the rejection. The post-reject chunk must be
+    // dropped via the `if (rejected) return;` guard.
+    const big = Buffer.alloc(1024 * 1024 + 1, "x");
+    const followUp = Buffer.from("late chunk");
+    const stream = new Readable({ read() {} }) as unknown as IncomingMessage;
+    const promise = readBody(stream);
+    stream.emit("data", big);
+    stream.emit("data", followUp);
+    stream.emit("end");
+    await expect(promise).rejects.toThrow("Request body too large");
   });
 });
 
