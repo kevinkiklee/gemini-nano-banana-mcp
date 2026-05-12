@@ -26,8 +26,9 @@ async function main(): Promise<void> {
 // to run); when they match, this file is the entry point.
 const isMain = process.argv[1] && new URL(import.meta.url).pathname === path.resolve(process.argv[1]);
 if (isMain) {
-  main().catch((err) => {
-    process.stderr.write(`Fatal: ${err.message}\n`);
+  main().catch((err: unknown) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`Fatal: ${msg}\n`);
     process.exit(1);
   });
 }

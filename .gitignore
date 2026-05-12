@@ -20,5 +20,14 @@ Thumbs.db
 # Test coverage
 coverage/
 
+# Build / tool caches
+*.tsbuildinfo
+.vitest-cache/
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
 # Generated images (output, not source)
 generated-images/

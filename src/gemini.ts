@@ -1,6 +1,6 @@
 // Gemini API wrapper: SDK call, timeout, retries, response-parsing, and
 // quarantine of any model-returned text so it never reaches MCP tool output
-// (see docs/superpowers/specs/2026-04-06-prompt-injection-hardening-design.md).
+// (see docs/specs/2026-04-06-prompt-injection-hardening-design.md).
 
 import { GoogleGenAI } from "@google/genai";
 import { quarantineModelText, type LogFn } from "./sanitize.js";

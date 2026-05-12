@@ -68,13 +68,13 @@ export async function handleGenerateImage(
       log,
     );
 
+    // Record the rate-limit slot as soon as the API call succeeds — Google
+    // already consumed quota on their side, so any subsequent local failure
+    // (filename collisions, write errors) must still count against the limit.
+    rateLimiter.record();
+
     const ext = mimeToExtension(mimeType);
     const outputPath = await getUniqueFilepath(dateDir, baseName, ext);
-
-    // Record the rate-limit slot after the API call succeeds but before
-    // the file write — if writeFile throws, the quota was still consumed
-    // on Google's side and must count against the limit.
-    rateLimiter.record();
     await fs.writeFile(outputPath, buffer, { mode: 0o600 });
     log("info", `Image saved: ${outputPath}`);
 

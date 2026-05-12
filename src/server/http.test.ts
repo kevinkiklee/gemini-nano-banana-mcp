@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from "vites
 import { Server, AddressInfo } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { createHttpServer, shutdown } from "./http.js";
+import { createHttpServer, checkAuth, shutdown } from "./http.js";
+import type { ServerResponse } from "node:http";
 import { startSessionReaper, SESSION_TTL_MS } from "./lifecycle.js";
 import { sessions } from "./http-helpers.js";
 import { readBody } from "./http-helpers.js";
@@ -148,6 +149,30 @@ describe("auth gate", () => {
     } finally {
       await close();
     }
+  });
+
+  it("returns 401 (not 500) when a header's byte length differs from its string length", () => {
+    // Regression unit-test: compare via byte length, not string length.
+    // `timingSafeEqual` throws on unequal Buffer lengths. We can't trigger
+    // this through fetch() (the WHATWG Headers spec restricts header values
+    // to Latin-1 / ByteString), but Node's raw http server happily accepts
+    // multi-byte bytes in headers from a hand-crafted request, so we exercise
+    // checkAuth directly to ensure the fix is correct.
+    const status = vi.fn();
+    const end = vi.fn();
+    const writeHead = vi.fn();
+    const res = { writeHead, end, headersSent: false } as unknown as ServerResponse;
+    // 7 ASCII bytes ("Bearer ") + 10 multi-byte chars (3 bytes each) = 37 bytes
+    // but 17 *characters*. The expected "Bearer abcdefghij" is also 17
+    // characters / 17 bytes. The buggy code would proceed into timingSafeEqual
+    // and throw a TypeError. The fix compares byte buffers, so we expect a
+    // clean 401 instead.
+    const badHeader = "Bearer ✓✓✓✓✓✓✓✓✓✓";
+    expect(badHeader.length).toBe(17);
+    expect(Buffer.byteLength(badHeader)).toBeGreaterThan(17);
+    const req = { headers: { authorization: badHeader } } as unknown as IncomingMessage;
+    expect(() => checkAuth(req, res, "abcdefghij")).not.toThrow();
+    expect(writeHead).toHaveBeenCalledWith(401, expect.anything());
   });
 });
 

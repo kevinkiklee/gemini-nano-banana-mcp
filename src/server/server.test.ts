@@ -138,6 +138,7 @@ describe("handleGenerateImage — happy path", () => {
     const text = (third.content[0] as { text: string }).text;
     expect(text).toContain("Rate limit");
   });
+
 });
 
 // ---------------------------------------------------------------------------

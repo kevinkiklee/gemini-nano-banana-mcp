@@ -16,6 +16,11 @@ export { shutdown } from "./lifecycle.js";
 /**
  * Bearer token auth gate. Uses constant-time comparison to prevent timing
  * oracle attacks. If `authToken` is undefined we let everything through.
+ *
+ * Byte-length parity (not string-length) is checked before `timingSafeEqual`
+ * — the latter throws on unequal Buffer lengths, which would surface as a
+ * 500 instead of a 401 if an attacker sent a multi-byte UTF-8 header that
+ * happened to match the expected string length.
  */
 export function checkAuth(
   req: IncomingMessage,
@@ -24,13 +29,12 @@ export function checkAuth(
 ): boolean {
   if (!authToken) return true;
   const header = req.headers.authorization;
-  const expected = `Bearer ${authToken}`;
-  if (
-    header &&
-    header.length === expected.length &&
-    timingSafeEqual(Buffer.from(header), Buffer.from(expected))
-  ) {
-    return true;
+  if (header) {
+    const headerBuf = Buffer.from(header);
+    const expectedBuf = Buffer.from(`Bearer ${authToken}`);
+    if (headerBuf.length === expectedBuf.length && timingSafeEqual(headerBuf, expectedBuf)) {
+      return true;
+    }
   }
   json(res, 401, { jsonrpc: "2.0", error: { code: -32000, message: "Unauthorized" }, id: null });
   return false;
@@ -90,6 +94,10 @@ function main(): void {
   }
 
   const PORT = parseInt(process.env.PORT ?? "3000", 10);
+  if (!Number.isInteger(PORT) || PORT < 0 || PORT > 65_535) {
+    process.stderr.write(`ERROR: PORT must be an integer 0-65535 (got: ${process.env.PORT}).\n`);
+    process.exit(1);
+  }
   const HOST = process.env.HOST ?? "0.0.0.0";
   const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN;
 

@@ -1,7 +1,28 @@
+# Build artifacts and dependencies (final image installs from package.json)
 node_modules
 dist
+
+# Test / coverage / dev tooling — not needed for the runtime image
+coverage
+.github
+scripts
+.editorconfig
+.env
+.env.*
+.vitest-cache
+*.tsbuildinfo
+*.log
+
+# Docs and SCM cruft
 docs
 .git
 .gitignore
+.gitattributes
 *.md
 LICENSE
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+.vscode
+.idea
