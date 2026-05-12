@@ -5,17 +5,59 @@ Global MCP server for image generation using Google Gemini Nano Banana models.
 ## Commands
 
 - `pnpm build` — Compile TypeScript to dist/
-- `pnpm dev` — Run directly with tsx (development)
+- `pnpm dev` — Run stdio transport directly with tsx (development)
+- `pnpm dev:http` — Run HTTP transport directly with tsx (development)
+- `pnpm serve` — Run HTTP transport from compiled dist/ (production)
 - `pnpm test` — Run tests with Vitest
 - `pnpm test:watch` — Run tests in watch mode
 
+## Conventions
+
+- **All source files must be under 150 lines.** If a file approaches the limit, split it into focused modules.
+
 ## Architecture
 
-Single-file server (`src/index.ts`). All logic in one file: MCP server setup,
-tool registration, Gemini API wrapper, utility functions, rate limiter.
+Shared libraries in `src/`, server entry points in `src/server/`:
 
-Utility functions are exported for unit testing in `src/index.test.ts`.
+- `src/utils.ts` — File/path utilities (slugify, sanitize, expand, unique filepath)
+- `src/secret-patterns.ts` — `SECRET_PATTERNS` constant (~28 regexes)
+- `src/security.ts` — `scanForSecrets`, `RateLimiter` class
+- `src/sanitize.ts` — `quarantineModelText` for untrusted model output (returns `void` by design)
+- `src/gemini.ts` — MODEL_MAP, callGemini wrapper, lazy client singleton, resetClient
+- `src/gemini-types.ts` — Gemini API type definitions (options, result, response shapes, GeminiClient)
+- `src/server/server.ts` — `log()`, Zod schema, ToolResult type, `createMcpServer()` factory
+- `src/server/handler.ts` — `handleGenerateImage()` pure tool handler
+- `src/server/index.ts` — Stdio entry point (local / Claude Code)
+- `src/server/http.ts` — HTTP server setup, auth gate (timing-safe), main entry
+- `src/server/http-routes.ts` — MCP POST/GET/DELETE route handlers
+- `src/server/http-helpers.ts` — Session registry (with TTL), readBody (1MB limit), json helper
+- `src/server/lifecycle.ts` — Session reaper, graceful shutdown
+
+Tests are colocated per module: `utils.test.ts`, `security.test.ts`, `sanitize.test.ts`, `gemini.test.ts`, `server/server.test.ts`, `server/http.test.ts`.
+
+## Security invariants
+
+- **Never embed model-returned strings, raw exception messages from external APIs, or other untrusted content into MCP tool output (`content[].text`).** Tool output is treated as trusted context by the calling LLM. Thrown `Error` messages inside the tool handler eventually become tool output, so they are subject to the same rule. When a text decline comes back from Gemini, route it through `quarantineModelText` (which logs but returns `void`) and throw a static generic error instead.
+- `src/secret-patterns.ts` is the single source of truth for credential shapes. Add new patterns there, not inline in `security.ts`.
+
+## Key Dependencies
+
+- `@modelcontextprotocol/sdk` — MCP server framework (import from `@modelcontextprotocol/sdk/server/mcp.js`)
+- `@google/genai` — Google Gemini SDK (`ai.models.generateContent()` with `config.imageConfig.{aspectRatio, imageSize}`; `imageSize` only on Gemini 3 image models)
+- `zod` — Input validation (import from `zod/v4`)
 
 ## Registration
 
-Registered globally in `~/.claude/.mcp.json`. Requires `GEMINI_API_KEY` env var.
+Registered globally in `~/.claude.json` under the `mcpServers` key. Requires `GEMINI_API_KEY` env var.
+After any code change, run `pnpm build` and restart Claude Code to pick up changes.
+
+## Testing
+
+All utility functions, security scanning, rate limiting, API wrapper, handler, and HTTP server have unit + integration tests.
+Run `pnpm test:coverage` for a coverage report.
+
+## Models
+
+- `pro` → `gemini-3-pro-image-preview` (highest quality)
+- `flash` → `gemini-2.5-flash-image` (cheapest)
+- `flash-2` → `gemini-3.1-flash-image-preview` (balanced)

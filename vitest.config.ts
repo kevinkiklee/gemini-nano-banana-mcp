@@ -1,0 +1,29 @@
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  test: {
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "text-summary", "html"],
+      include: ["src/**/*.ts"],
+      exclude: [
+        "src/**/*.test.ts",
+        "src/server/index.ts",
+        "src/server/http.ts",
+        "dist/**",
+        "scripts/**",
+      ],
+      thresholds: {
+        // Global floor for every file not listed below.
+        lines: 95,
+        branches: 90,
+        functions: 95,
+        statements: 95,
+        // Strict floor for core logic modules.
+        "src/security.ts": { lines: 100, branches: 95, functions: 100, statements: 100 },
+        "src/gemini.ts": { lines: 100, branches: 95, functions: 100, statements: 100 },
+        "src/utils.ts": { lines: 100, branches: 95, functions: 100, statements: 100 },
+      },
+    },
+  },
+});
