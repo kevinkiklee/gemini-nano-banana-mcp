@@ -108,6 +108,34 @@ describe("callGemini", () => {
     expect(cfg.imageSize).toBe("1K");
   });
 
+  it("falls back to 1K when 512 is requested on gemini-3-pro-image-preview", async () => {
+    const fakeBase64 = Buffer.from("fake").toString("base64");
+    const mockClient = {
+      models: {
+        generateContent: vi.fn().mockResolvedValue({
+          candidates: [{ content: { parts: [{ inlineData: { data: fakeBase64, mimeType: "image/png" } }] } }],
+        }),
+      },
+    };
+    await callGemini("test", { ...defaultOpts, imageSize: "512" }, mockClient as any);
+    const cfg = mockClient.models.generateContent.mock.calls[0][0].config.imageConfig;
+    expect(cfg.imageSize).toBe("1K");
+  });
+
+  it("allows 512 on gemini-3.1-flash-image-preview", async () => {
+    const fakeBase64 = Buffer.from("fake").toString("base64");
+    const mockClient = {
+      models: {
+        generateContent: vi.fn().mockResolvedValue({
+          candidates: [{ content: { parts: [{ inlineData: { data: fakeBase64, mimeType: "image/png" } }] } }],
+        }),
+      },
+    };
+    await callGemini("test", { ...defaultOpts, modelId: "gemini-3.1-flash-image-preview", imageSize: "512" }, mockClient as any);
+    const cfg = mockClient.models.generateContent.mock.calls[0][0].config.imageConfig;
+    expect(cfg.imageSize).toBe("512");
+  });
+
   it("surfaces a friendly overloaded message after exhausting retries on 503", async () => {
     vi.useFakeTimers();
     const err = Object.assign(new Error('{"error":{"code":503,"status":"UNAVAILABLE"}}'), { status: 503 });

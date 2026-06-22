@@ -338,8 +338,9 @@ describe("full MCP handshake via SDK client", () => {
     try {
       await client.connect(transport);
       const result = await client.listTools();
-      expect(result.tools).toHaveLength(1);
-      expect(result.tools[0].name).toBe("generate_image");
+      expect(result.tools).toHaveLength(2);
+      const names = result.tools.map((t: { name: string }) => t.name).sort();
+      expect(names).toEqual(["edit_image", "generate_image"]);
     } finally {
       await client.close().catch(() => {});
       await close();

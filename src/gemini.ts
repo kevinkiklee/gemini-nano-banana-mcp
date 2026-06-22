@@ -42,10 +42,14 @@ export function resetClient(): void {
   aiClient = null;
 }
 
+const NO_512_MODELS = new Set(["gemini-3-pro-image-preview"]);
+
 /** Per Gemini docs, only the Gemini 3 image models accept `imageSize`. */
 function buildImageConfig(modelId: string, aspectRatio: string, imageSize: string) {
   const cfg: { aspectRatio: string; imageSize?: string } = { aspectRatio };
-  if (modelId.startsWith("gemini-3")) cfg.imageSize = imageSize;
+  if (modelId.startsWith("gemini-3")) {
+    cfg.imageSize = (imageSize === "512" && NO_512_MODELS.has(modelId)) ? "1K" : imageSize;
+  }
   return cfg;
 }
 

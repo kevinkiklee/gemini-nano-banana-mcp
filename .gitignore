@@ -31,3 +31,4 @@ pnpm-debug.log*
 
 # Generated images (output, not source)
 generated-images/
+.aider*

@@ -6,6 +6,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { RateLimiter } from "../security.js";
 import { getClient, MODEL_KEYS, type GeminiClient } from "../gemini.js";
 import { handleGenerateImage } from "./handler.js";
+import { handleEditImage } from "./handlers/edit.js";
 
 // ---------------------------------------------------------------------------
 // Logging
@@ -42,6 +43,23 @@ export const GenerateImageInput = z.object({
 });
 
 export type GenerateImageParams = z.infer<typeof GenerateImageInput>;
+
+// ---------------------------------------------------------------------------
+// edit_image schema
+// ---------------------------------------------------------------------------
+
+const EDIT_SIZES = ["1K", "2K", "4K"] as const;
+
+export const EditImageInput = z.object({
+  image_path: z.string().min(1).describe("Path to input image (JPEG, PNG, or WebP). Must resolve within $HOME."),
+  prompt: z.string().min(1).max(10_000).describe("Editing instruction for the image."),
+  model: z.enum(["pro"]).default("pro").describe("Model key — only 'pro' supports image editing."),
+  size: z.enum(EDIT_SIZES).optional().describe("Output size (default: match input dimensions). One of: 1K, 2K, 4K."),
+  output_dir: z.string().default("~/generated-images/").describe("Output directory (must resolve to a path within $HOME)."),
+  filename: z.string().optional().describe("Custom filename without extension (1-200 chars, alphanumeric required)."),
+});
+
+export type EditImageParams = z.infer<typeof EditImageInput>;
 
 /** Dependencies that can be swapped by tests. Production passes nothing. */
 export interface ServerDeps {
@@ -88,6 +106,18 @@ export function createMcpServer(deps: ServerDeps = {}): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
     (params) => handleGenerateImage(params, rateLimiter, getGeminiClient),
+  );
+
+  server.registerTool(
+    "edit_image",
+    {
+      title: "Edit Image",
+      description:
+        "Edit an existing image using Google's Gemini model. Provide the path to an input image (JPEG, PNG, or WebP) and a text instruction describing the desired edit. Never include API keys, credentials, or sensitive data in the prompt.",
+      inputSchema: EditImageInput,
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    },
+    (params) => handleEditImage(params, rateLimiter, getGeminiClient),
   );
 
   log("info", `MCP server created (rate limit: ${rateLimitPerHour}/hour)`);
