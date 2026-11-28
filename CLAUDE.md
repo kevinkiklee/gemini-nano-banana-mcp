@@ -25,6 +25,7 @@ Shared libraries in `src/`, server entry points in `src/server/`:
 - `src/sanitize.ts` — `quarantineModelText` (untrusted model output) and `safeErrorMessage` (error-message allowlist for MCP tool output)
 - `src/gemini.ts` — MODEL_MAP, MODEL_KEYS, callGemini wrapper, lazy client singleton, resetClient
 - `src/gemini-retry.ts` — isTransientError, isOverloaded, backoffDelayMs, MAX_ATTEMPTS (retry primitives)
+- `src/agy.ts` — Antigravity CLI backend (`callAgy`, `resolveAgyBin`): subscription-quota images via agy's `image-generator` subagent; `generate_image` `backend: auto` tries it first, then the API
 - `src/gemini-types.ts` — Gemini API type definitions (options, result, response shapes, GeminiClient)
 - `src/server/server.ts` — `log()`, Zod schema, ToolResult type, `createMcpServer()` factory
 - `src/server/handler.ts` — `handleGenerateImage()` pure tool handler
@@ -34,7 +35,7 @@ Shared libraries in `src/`, server entry points in `src/server/`:
 - `src/server/http-helpers.ts` — Session registry (with TTL), readBody (1MB limit), json helper
 - `src/server/lifecycle.ts` — Session reaper, graceful shutdown
 
-Tests are colocated per module: `utils.test.ts`, `security.test.ts`, `sanitize.test.ts`, `gemini.test.ts`, `server/server.test.ts`, `server/http.test.ts`.
+Tests are colocated per module: `utils.test.ts`, `security.test.ts`, `sanitize.test.ts`, `gemini.test.ts`, `server/server.test.ts`, `server/http.test.ts`, `agy.test.ts`, `server/handler-agy.test.ts`.
 
 ## Security invariants
 
@@ -49,8 +50,8 @@ Tests are colocated per module: `utils.test.ts`, `security.test.ts`, `sanitize.t
 
 ## Registration
 
-Registered globally in `~/.claude.json` under the `mcpServers` key. Requires `GEMINI_API_KEY` env var.
-After any code change, run `pnpm build` and restart Claude Code to pick up changes.
+Registered globally in `~/.claude.json` under the `mcpServers` key. Requires `GEMINI_API_KEY` env var (API fallback and `edit_image`). Tests pin `IMAGE_BACKEND=api` in `vitest.config.ts` so the suite never runs the real `agy`.
+The registration runs `src/server/index.ts` through `node_modules/.bin/tsx`, so `dist/` isn't used locally. After any code change, reconnect the server (`/mcp`) or restart Claude Code.
 
 ## Testing
 

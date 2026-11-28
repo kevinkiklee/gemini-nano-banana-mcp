@@ -7,6 +7,7 @@ import { RateLimiter } from "../security.js";
 import { getClient, MODEL_KEYS, type GeminiClient } from "../gemini.js";
 import { handleGenerateImage } from "./handler.js";
 import { handleEditImage } from "./handlers/edit.js";
+import { resolveAgyBin, makeAgyGenerator, type AgyGenerator } from "../agy.js";
 
 // ---------------------------------------------------------------------------
 // Logging
@@ -40,6 +41,10 @@ export const GenerateImageInput = z.object({
   google_search: z.boolean().default(false).describe("Enable grounded generation."),
   output_dir: z.string().default("~/generated-images/").describe("Output directory (must resolve to a path within $HOME)."),
   filename: z.string().optional().describe("Custom filename without extension (1-200 chars, alphanumeric required)."),
+  backend: z.enum(["auto", "agy", "api"]).optional().describe(
+    "auto (default): Antigravity CLI on the Google AI subscription, falling back to the paid API. " +
+      "agy: subscription only (~30–40 s; model, size and google_search are ignored). api: paid Gemini API only.",
+  ),
 });
 
 export type GenerateImageParams = z.infer<typeof GenerateImageInput>;
@@ -64,6 +69,8 @@ export type EditImageParams = z.infer<typeof EditImageInput>;
 /** Dependencies that can be swapped by tests. Production passes nothing. */
 export interface ServerDeps {
   getClient?: () => GeminiClient;
+  /** null disables the agy backend; undefined auto-detects the CLI. */
+  agy?: AgyGenerator | null;
 }
 
 /**
@@ -94,6 +101,8 @@ export function createMcpServer(deps: ServerDeps = {}): McpServer {
   const rateLimitPerHour = Number.isNaN(parsed) || parsed <= 0 ? 20 : parsed;
   const rateLimiter = new RateLimiter(rateLimitPerHour);
   const getGeminiClient = deps.getClient ?? getClient;
+  const agyBin = deps.agy === undefined && process.env.IMAGE_BACKEND !== "api" ? resolveAgyBin() : null;
+  const agy = deps.agy !== undefined ? deps.agy : agyBin ? makeAgyGenerator(agyBin) : null;
   const server = new McpServer({ name: "gemini-nano-banana", version: "1.0.0" });
 
   server.registerTool(
@@ -105,7 +114,7 @@ export function createMcpServer(deps: ServerDeps = {}): McpServer {
       inputSchema: GenerateImageInput,
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
-    (params) => handleGenerateImage(params, rateLimiter, getGeminiClient),
+    (params) => handleGenerateImage(params, rateLimiter, getGeminiClient, agy),
   );
 
   server.registerTool(
@@ -120,6 +129,6 @@ export function createMcpServer(deps: ServerDeps = {}): McpServer {
     (params) => handleEditImage(params, rateLimiter, getGeminiClient),
   );
 
-  log("info", `MCP server created (rate limit: ${rateLimitPerHour}/hour)`);
+  log("info", `MCP server created (rate limit: ${rateLimitPerHour}/hour, agy: ${agy ? "on" : "off"})`);
   return server;
 }

@@ -69,7 +69,9 @@ export async function handleMcpPost(
     }
   };
 
-  const server = createMcpServer(serverDeps);
+  // agy runs on the host operator's Google subscription; remote HTTP clients
+  // get the API backend only unless a caller injects a generator explicitly.
+  const server = createMcpServer({ ...serverDeps, agy: serverDeps.agy ?? null });
   await server.connect(transport);
   await transport.handleRequest(req, res, parsed);
 }

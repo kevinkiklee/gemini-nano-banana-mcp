@@ -2,6 +2,9 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
+    // Never let the suite find the real Antigravity CLI and spend quota;
+    // agy tests inject fakes through ServerDeps / AgyDeps instead.
+    env: { IMAGE_BACKEND: "api" },
     coverage: {
       provider: "v8",
       reporter: ["text", "text-summary", "html"],

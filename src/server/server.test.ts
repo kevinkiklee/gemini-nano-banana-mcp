@@ -86,7 +86,7 @@ describe("handleGenerateImage — happy path", () => {
     expect(textEntry.text).toMatch(/^Image saved to: /);
 
     // And that path should exist on disk.
-    const pathMatch = textEntry.text.match(/^Image saved to: (.+)$/);
+    const pathMatch = textEntry.text.match(/^Image saved to: (.+) \(backend: api\)$/);
     expect(pathMatch).not.toBeNull();
     const savedPath = pathMatch![1];
     const stat = await fsp.stat(savedPath);

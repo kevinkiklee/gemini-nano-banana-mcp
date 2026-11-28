@@ -8,7 +8,8 @@ import {
   expandTilde, validateOutputDir, sanitizeFilename,
   generateFilename, mimeToExtension, getUniqueFilepath,
 } from "../utils.js";
-import { callGemini, MODEL_MAP, type GeminiClient } from "../gemini.js";
+import { callGemini, MODEL_MAP, type GeminiClient, type CallGeminiResult } from "../gemini.js";
+import type { AgyGenerator } from "../agy.js";
 import { safeErrorMessage } from "../sanitize.js";
 import { log } from "./server.js";
 import type { GenerateImageParams, ToolResult } from "./server.js";
@@ -22,16 +23,21 @@ const errorResult = (text: string): ToolResult => ({
  * Pure handler for the `generate_image` tool. Exported so tests can call it
  * directly without instantiating an `McpServer` or wiring up a transport.
  *
- * The `rateLimiter` and `getGeminiClient` deps are injected so tests can
- * provide fakes. Production wiring happens in `createMcpServer`.
+ * The `rateLimiter`, `getGeminiClient` and `agy` deps are injected so tests
+ * can provide fakes. Production wiring happens in `createMcpServer`.
+ *
+ * Backends: `agy` uses the Antigravity CLI (subscription quota), `api` the
+ * metered Gemini API, `auto` tries agy and falls back to the API. The rate
+ * limiter guards API spend only.
  */
 export async function handleGenerateImage(
   params: GenerateImageParams,
   rateLimiter: RateLimiter,
   getGeminiClient: () => GeminiClient,
+  agy: AgyGenerator | null = null,
 ): Promise<ToolResult> {
   try {
-    const { prompt, model, aspect_ratio, size, google_search, output_dir, filename } = params;
+    const { prompt, model, aspect_ratio, size, google_search, output_dir, filename, backend = "auto" } = params;
 
     const secretReason = scanForSecrets(prompt);
     if (secretReason) {
@@ -39,10 +45,8 @@ export async function handleGenerateImage(
       return errorResult(`Prompt blocked for safety: ${secretReason}. Please rewrite without sensitive data.`);
     }
 
-    const rateLimitMsg = rateLimiter.check();
-    if (rateLimitMsg) {
-      log("warn", "Rate limit hit");
-      return errorResult(rateLimitMsg);
+    if (backend === "agy" && !agy) {
+      return errorResult("agy backend unavailable: Antigravity CLI not found. Set AGY_BIN or use backend: 'api'.");
     }
 
     const resolvedDir = expandTilde(output_dir);
@@ -58,20 +62,38 @@ export async function handleGenerateImage(
     await fs.mkdir(dateDir, { recursive: true, mode: 0o700 });
 
     const baseName = filename ? sanitizeFilename(filename) : generateFilename(prompt);
-    const modelId = MODEL_MAP[model];
-    log("info", `Generating image: model=${model} (${modelId}), size=${size}, aspect_ratio=${aspect_ratio}`);
+    let image: CallGeminiResult | undefined;
+    let used = "api";
+    if (backend !== "api" && agy) {
+      log("info", `Generating image via agy: aspect_ratio=${aspect_ratio}`);
+      try {
+        image = await agy(prompt, aspect_ratio);
+        used = "agy";
+      } catch (err: unknown) {
+        log("warn", `agy failed: ${err instanceof Error ? err.message : String(err)}`);
+        if (backend === "agy") throw new Error("agy image generation failed. Check server logs or use backend: 'api'.");
+      }
+    }
 
-    const { buffer, base64: base64Data, mimeType } = await callGemini(
-      prompt,
-      { modelId, aspectRatio: aspect_ratio, imageSize: size, googleSearch: google_search },
-      getGeminiClient(),
-      log,
-    );
-
-    // Record the rate-limit slot as soon as the API call succeeds — Google
-    // already consumed quota on their side, so any subsequent local failure
-    // (filename collisions, write errors) must still count against the limit.
-    rateLimiter.record();
+    if (!image) {
+      const rateLimitMsg = rateLimiter.check();
+      if (rateLimitMsg) {
+        log("warn", "Rate limit hit");
+        return errorResult(rateLimitMsg);
+      }
+      const modelId = MODEL_MAP[model];
+      log("info", `Generating image: model=${model} (${modelId}), size=${size}, aspect_ratio=${aspect_ratio}`);
+      image = await callGemini(
+        prompt,
+        { modelId, aspectRatio: aspect_ratio, imageSize: size, googleSearch: google_search },
+        getGeminiClient(),
+        log,
+      );
+      // Record the slot as soon as the API call succeeds — Google already
+      // consumed quota, so any later local failure must still count.
+      rateLimiter.record();
+    }
+    const { buffer, base64: base64Data, mimeType } = image;
 
     const ext = mimeToExtension(mimeType);
     const outputPath = await getUniqueFilepath(dateDir, baseName, ext);
@@ -80,7 +102,7 @@ export async function handleGenerateImage(
 
     return {
       content: [
-        { type: "text", text: `Image saved to: ${outputPath}` },
+        { type: "text", text: `Image saved to: ${outputPath} (backend: ${used})` },
         { type: "image", data: base64Data, mimeType },
       ],
     };

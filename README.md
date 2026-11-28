@@ -388,6 +388,9 @@ GEMINI_API_KEY=<key> MCP_AUTH_TOKEN=<secret> PORT=3000 node dist/server/http.js
 | `HOST` | No | `0.0.0.0` | HTTP server listen address |
 | `RATE_LIMIT_PER_HOUR` | No | `20` | Max image generations per hour (per session in HTTP mode) |
 | `LOG_LEVEL` | No | `info` | Log verbosity (`debug` or `info`) |
+| `IMAGE_BACKEND` | No | — | Set to `api` to disable the Antigravity CLI backend entirely |
+| `AGY_BIN` | No | auto | Path to the `agy` binary (default: `~/.local/bin/agy`, then Homebrew paths) |
+| `AGY_BRAIN_DIR` | No | `~/.gemini/antigravity-cli/brain` | Where agy writes per-conversation output |
 
 ## Tool Reference
 
@@ -404,6 +407,18 @@ Generates an image using Google Gemini and returns it inline with a saved file p
 | `google_search` | boolean | `false` | Enable grounded generation via Google Search |
 | `output_dir` | string | `"~/generated-images/"` | Output directory. **Must resolve to a path within `$HOME`** — paths outside `$HOME` (e.g. `/tmp`, `/etc`) are rejected. `~/` is expanded; relative paths are resolved from the current working directory. |
 | `filename` | string | *(auto)* | Custom filename without extension. 1-200 chars; must contain at least one alphanumeric. Path separators, `..`, and control characters are stripped. |
+| `backend` | `"auto"` \| `"agy"` \| `"api"` | `"auto"` | `auto` tries the Antigravity CLI first and falls back to the API. `agy` is subscription-only. `api` is the paid Gemini API only. |
+
+#### Antigravity CLI backend
+
+If the Antigravity CLI (`agy`) is installed and signed in, `generate_image` runs `agy -p` in a throwaway directory and asks its built-in `image-generator` subagent for one image. That uses your Google AI subscription quota instead of metered API billing.
+
+- **Speed:** about 30–40 s per image.
+- **Parameters:** `aspect_ratio` goes into agy's prompt (16:9 came back 1376×768 in testing); `model`, `size` and `google_search` are ignored.
+- **Fallback:** with `backend: "auto"`, any agy failure falls back to the API. The reply ends with `(backend: agy)` or `(backend: api)`, so callers can see when a fallback cost money. The rate limiter applies only to API calls.
+- **Lockdown:** each run uses `--sandbox` and a `--settings` override (`toolPermission: request-review`, no non-workspace access, deny rules for `command(*)`, `mcp(*)`, `read_url(*)` and `execute_url(*)`), so it can't run commands, call MCP servers or fetch URLs even when your agy config auto-approves tools. Deny rules are used because `--settings` merges permission lists: an empty allow list would not clear yours.
+- **Output handling:** the server reads only `conversation_id` from agy's JSON output and never returns agy's reply text.
+- **Scope:** stdio only. HTTP mode (`pnpm serve`) always uses the API, so remote clients can't spend the host's subscription. `edit_image` always uses the API.
 
 ### Models
 
@@ -468,6 +483,7 @@ src/
   security.ts           scanForSecrets, RateLimiter class
   sanitize.ts           quarantineModelText + safeErrorMessage (untrusted-output filters)
   gemini.ts             MODEL_MAP, callGemini wrapper, lazy client singleton, resetClient
+  agy.ts                Antigravity CLI backend: run agy -p, wait for the image in its brain dir
   gemini-types.ts       Gemini API type definitions
   utils.test.ts
   security.test.ts
