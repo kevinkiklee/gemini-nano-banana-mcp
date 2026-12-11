@@ -59,9 +59,12 @@ describe("generate_image new options", () => {
     expect(text(r)).toMatch(/^Not supported/);
   });
 
-  it("saves the SVG next to the PNG preview and shows the preview inline", async () => {
+  it("saves the SVG next to the PNG preview, shows the preview inline, and bills one slot", async () => {
     const c = client([{ inlineData: { data: b64("<svg/>"), mimeType: "image/svg+xml" } }, pngPart()]);
-    const r = await handleGenerateImage(gen({ svg: true, backend: "api" }), new RateLimiter(5), () => c, null);
+    const limiter = new RateLimiter(2);
+    const r = await handleGenerateImage(gen({ svg: true, backend: "api" }), limiter, () => c, null);
+    expect(limiter.check(1)).toBeNull();
+    expect(limiter.check(2)).not.toBeNull();
     expect(text(r)).toMatch(/\.png \(backend: api\)\nAlso saved: .*-2\.svg$/);
     expect(r.content[1]).toMatchObject({ type: "image", mimeType: "image/png" });
   });

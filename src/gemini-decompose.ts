@@ -18,17 +18,23 @@ export type DecomposeMode = (typeof DECOMPOSE_MODES)[number];
 /** Multi-image outputs at 2K+ run long; Google warns of unary timeouts. */
 const DECOMPOSE_TIMEOUT_MS = 300_000;
 
+/** Every output image is billed. Prompts cap subjects at 6, so layers ≤ 7 and objects ≤ 6. */
+const MAX_SUBJECTS = 6;
+export function maxDecomposeOutputs(mode: DecomposeMode): number {
+  return mode === "layers" ? MAX_SUBJECTS + 1 : mode === "objects" ? MAX_SUBJECTS : 1;
+}
+
 export function decomposePrompt(mode: DecomposeMode, subjects?: string): string {
   const hint = subjects?.trim();
   switch (mode) {
     case "layers":
       return "Decompose this scene into separate raster layers in back-to-front order: first return one opaque " +
         "inpainted background plate with the foreground subjects removed, then return each foreground subject as " +
-        "its own separate image with a transparent background, preserving canvas alignment." +
-        (hint ? ` Foreground subjects, back to front: ${hint}.` : "");
+        `its own separate image with a transparent background, preserving canvas alignment. Return at most ` +
+        `${MAX_SUBJECTS} foreground subjects.` + (hint ? ` Foreground subjects, back to front: ${hint}.` : "");
     case "objects":
       return `Extract ${hint || "each distinct foreground object"} from this image onto a transparent background, ` +
-        "returning one separate image per object, preserving canvas alignment.";
+        `returning one separate image per object (at most ${MAX_SUBJECTS}), preserving canvas alignment.`;
     case "depth":
       return "Produce a monocular metric depth map of this image using a rainbow gradient, black at 0 m to white at infinity." +
         (hint ? ` Focus on: ${hint}.` : "");

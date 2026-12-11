@@ -5,11 +5,11 @@ import * as path from "node:path";
 import { scanForSecrets, RateLimiter } from "../../security.js";
 import { sanitizeFilename } from "../../utils.js";
 import type { GeminiClient } from "../../gemini.js";
-import { callGeminiDecompose } from "../../gemini-decompose.js";
+import { callGeminiDecompose, maxDecomposeOutputs } from "../../gemini-decompose.js";
 import { safeErrorMessage } from "../../sanitize.js";
 import { log } from "../server.js";
 import type { DecomposeImageParams, ToolResult } from "../server.js";
-import { readInputImage, makeDateDir, saveImages, imageResult } from "./files.js";
+import { readInputImage, makeDateDir, saveImages, imageResult, billedImages } from "./files.js";
 
 const errorResult = (text: string): ToolResult => ({
   isError: true as const,
@@ -38,7 +38,8 @@ export async function handleDecomposeImage(
       return errorResult(`Prompt blocked for safety: ${secretReason}. Please rewrite without sensitive data.`);
     }
 
-    const rateLimitMsg = rateLimiter.check();
+    // Reserve the worst case: each output image is billed (layers/objects: up to 7).
+    const rateLimitMsg = rateLimiter.check(maxDecomposeOutputs(mode));
     if (rateLimitMsg) {
       log("warn", "Rate limit hit");
       return errorResult(rateLimitMsg);
@@ -55,7 +56,7 @@ export async function handleDecomposeImage(
       getGeminiClient(),
       log,
     );
-    rateLimiter.record();
+    rateLimiter.record(billedImages(result));
 
     const paths = await saveImages(dateDir, baseName, result);
     log("info", `Decomposed images saved: ${paths.join(", ")}`);

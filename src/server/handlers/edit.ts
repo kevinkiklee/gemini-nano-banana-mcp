@@ -9,7 +9,7 @@ import { getImageDimensions, dimensionsToSizeKey } from "../../image-meta.js";
 import { safeErrorMessage } from "../../sanitize.js";
 import { log } from "../server.js";
 import type { EditImageParams, ToolResult } from "../server.js";
-import { readInputImage, makeDateDir, saveImages, imageResult } from "./files.js";
+import { readInputImage, makeDateDir, saveImages, imageResult, billedImages } from "./files.js";
 
 export type { EditImageParams } from "../server.js";
 
@@ -65,7 +65,7 @@ export async function handleEditImage(
     log("info", `Editing image: model=${model} (${modelId}), size=${imageSize}, mask=${!!mask_path}, input=${input.resolved}`);
 
     const result = await callGeminiEdit({ images, prompt }, { modelId, imageSize, background, thinking }, getGeminiClient(), log);
-    rateLimiter.record();
+    rateLimiter.record(billedImages(result));
 
     const paths = await saveImages(dateDir, baseName, result);
     log("info", `Edited image saved: ${paths.join(", ")}`);

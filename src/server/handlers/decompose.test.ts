@@ -70,6 +70,30 @@ describe("decompose_image", () => {
     expect(c.interactions.create).not.toHaveBeenCalled();
   });
 
+  it("charges the rate limiter one slot per billed output image", async () => {
+    const limiter = new RateLimiter(20);
+    await handleDecomposeImage(params(), limiter, () => client(4));
+    expect(limiter.check(16)).toBeNull();
+    expect(limiter.check(17)).toMatch(/^Rate limit reached/);
+  });
+
+  it("reserves the worst case (7 for layers) before calling the API", async () => {
+    const limiter = new RateLimiter(20);
+    limiter.record(14);
+    const c = client(2);
+    const r = await handleDecomposeImage(params(), limiter, () => c);
+    expect(text(r)).toMatch(/^Rate limit reached/);
+    expect(c.interactions.create).not.toHaveBeenCalled();
+    const maps = client(1);
+    await handleDecomposeImage(params({ mode: "depth" }), limiter, () => maps);
+    expect(maps.interactions.create).toHaveBeenCalledOnce();
+  });
+
+  it("caps subjects in the layers and objects prompts", () => {
+    expect(decomposePrompt("layers")).toContain("at most 6");
+    expect(decomposePrompt("objects")).toContain("at most 6");
+  });
+
   it("has a prompt for every mode", () => {
     for (const m of DECOMPOSE_MODES) expect(decomposePrompt(m).length).toBeGreaterThan(40);
   });

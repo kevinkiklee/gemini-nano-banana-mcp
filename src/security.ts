@@ -44,11 +44,11 @@ export class RateLimiter {
    * available. Note: callers must invoke `record()` separately on success —
    * this lets us avoid recording requests that fail before reaching the API.
    */
-  check(): string | null {
+  check(slots = 1): string | null {
     const now = Date.now();
     // Drop expired timestamps so the array doesn't grow forever.
     this.timestamps = this.timestamps.filter((t) => now - t < ONE_HOUR_MS);
-    if (this.timestamps.length >= this.limit) {
+    if (this.timestamps.length + Math.min(slots, this.limit) > this.limit) {
       // The next free slot opens when the oldest timestamp in the window expires.
       const oldestInWindow = this.timestamps[0];
       const msUntilSlot = ONE_HOUR_MS - (now - oldestInWindow);
@@ -58,7 +58,9 @@ export class RateLimiter {
     return null;
   }
 
-  record(): void {
-    this.timestamps.push(Date.now());
+  /** Record `count` slots: one per billed output image, not per request. */
+  record(count = 1): void {
+    const now = Date.now();
+    for (let i = 0; i < Math.max(1, count); i++) this.timestamps.push(now);
   }
 }

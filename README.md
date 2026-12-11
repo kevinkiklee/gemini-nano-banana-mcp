@@ -8,7 +8,7 @@ A global MCP (Model Context Protocol) server that gives Claude Code the ability 
 - **Nano Banana 3 extras** — transparent backgrounds, layered SVG output, masked edits, thinking level, `upscale_image`, and `decompose_image` (layers, object cutouts, depth/normal/segmentation maps)
 - **Prompt sanitization** — 28 regex patterns block API keys, tokens, env vars, PEM blocks, DB connection strings, JWTs, and other sensitive data before they reach Google's servers
 - **Output safety filter** — Model-returned text and SDK error messages are quarantined so they can never leak into MCP tool output (the LLM-trusted channel)
-- **Rate limiting** — Configurable sliding-window limiter (default: 20 requests/hour)
+- **Rate limiting** — Configurable sliding-window limiter on API spend (default: 20 billed images/hour; a multi-image call counts each image)
 - **Date-bucketed output** — Images saved to `~/generated-images/YYYY/MM/DD/` with collision-safe filenames
 - **Inline display** — Returns images as base64 for inline rendering in Claude Code, plus saves to disk
 - **Configurable output** — Custom output directories, filenames, aspect ratios, and resolutions
@@ -387,7 +387,7 @@ GEMINI_API_KEY=<key> MCP_AUTH_TOKEN=<secret> PORT=3000 node dist/server/http.js
 | `MCP_AUTH_TOKEN` | No | — | Bearer token for HTTP auth (strongly recommended when deployed) |
 | `PORT` | No | `3000` | HTTP server listen port |
 | `HOST` | No | `0.0.0.0` | HTTP server listen address |
-| `RATE_LIMIT_PER_HOUR` | No | `20` | Max image generations per hour (per session in HTTP mode) |
+| `RATE_LIMIT_PER_HOUR` | No | `20` | Max billed API output images per hour (per session in HTTP mode). `decompose_image` reserves its worst case first (7 for layers, 6 for objects) |
 | `LOG_LEVEL` | No | `info` | Log verbosity (`debug` or `info`) |
 | `IMAGE_BACKEND` | No | — | Set to `api` to disable the Antigravity CLI backend entirely |
 | `AGY_BIN` | No | auto | Path to the `agy` binary (default: `~/.local/bin/agy`, then Homebrew paths) |

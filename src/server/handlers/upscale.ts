@@ -9,7 +9,7 @@ import { callGeminiEdit } from "../../gemini-edit.js";
 import { safeErrorMessage } from "../../sanitize.js";
 import { log } from "../server.js";
 import type { UpscaleImageParams, ToolResult } from "../server.js";
-import { readInputImage, makeDateDir, saveImages, imageResult } from "./files.js";
+import { readInputImage, makeDateDir, saveImages, imageResult, billedImages } from "./files.js";
 
 const errorResult = (text: string): ToolResult => ({
   isError: true as const,
@@ -42,7 +42,7 @@ export async function handleUpscaleImage(
       getGeminiClient(),
       log,
     );
-    rateLimiter.record();
+    rateLimiter.record(billedImages(result));
 
     const paths = await saveImages(dateDir, baseName, result);
     log("info", `Upscaled image saved: ${paths.join(", ")}`);

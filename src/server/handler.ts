@@ -9,7 +9,7 @@ import { AgyRateLimitError } from "../agy-throttle.js";
 import { safeErrorMessage } from "../sanitize.js";
 import { log } from "./server.js";
 import type { GenerateImageParams, ToolResult } from "./server.js";
-import { makeDateDir, saveImages, imageResult } from "./handlers/files.js";
+import { makeDateDir, saveImages, imageResult, billedImages } from "./handlers/files.js";
 
 const errorResult = (text: string): ToolResult => ({
   isError: true as const,
@@ -87,7 +87,7 @@ export async function handleGenerateImage(
       );
       // Record the slot as soon as the API call succeeds — Google already
       // consumed quota, so any later local failure must still count.
-      rateLimiter.record();
+      rateLimiter.record(billedImages(image));
     }
 
     const paths = await saveImages(dateDir, baseName, image);

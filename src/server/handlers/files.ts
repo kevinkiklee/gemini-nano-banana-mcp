@@ -68,6 +68,11 @@ export async function saveImages(dateDir: string, baseName: string, result: Call
   return paths;
 }
 
+/** Billed output images: every raster image (layers, cutouts). The SVG beside its PNG preview is free. */
+export function billedImages(result: CallGeminiResult): number {
+  return [result, ...(result.extras ?? [])].filter((i) => i.mimeType !== "image/svg+xml").length;
+}
+
 function canInline(result: CallGeminiResult): boolean {
   if (result.mimeType === "image/svg+xml" || result.buffer.length > MAX_INLINE_BYTES) return false;
   const dims = getImageDimensions(result.buffer);
