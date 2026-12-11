@@ -56,6 +56,9 @@ const SAFE_ERROR_PREFIXES = [
   "agy rate limit reached",
   "agy image generation failed",
   "Not supported:",
+  "Image decomposition blocked by Gemini safety filters",
+  "Model did not return a decomposed image",
+  "Mask must",
 ] as const;
 
 /**

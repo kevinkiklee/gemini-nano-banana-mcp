@@ -27,9 +27,10 @@ Shared libraries in `src/`, server entry points in `src/server/`:
 - `src/gemini.ts` — callGemini wrapper, lazy client singleton (`apiVersion: "v1beta"`), resetClient (re-exports the model registry)
 - `src/gemini-edit.ts` — callGeminiEdit: edits, masked edits, upscales
 - `src/gemini-interactions.ts` — Interactions API path (`ai.interactions.create`, `store: false`) for background, svg, upscale and masks. `generateContent` 400s on those fields (verified live 2026-12-10), and Interactions needs v1beta
+- `src/gemini-decompose.ts` — decompose_image modes (layers, objects, depth, normals, segmentation). Google documents no field for these: each is a fixed prompt on Interactions, PNG out, `thinking_level: high`; objects adds `background: transparent`, layers must not (it would clear the background plate)
 - `src/gemini-response.ts` — extractImages: first raster image is primary (shown inline), the rest (SVG, layers) are `extras`
-- `src/server/schemas.ts` — Zod schemas for generate_image, edit_image, upscale_image (re-exported by server.ts)
-- `src/server/handlers/{edit,upscale,files}.ts` — edit and upscale handlers; files.ts holds input checks, the dated output dir, saving extras and the inline guard (≤5 MB, ≤8000 px)
+- `src/server/schemas.ts` — Zod schemas for generate_image, edit_image, upscale_image, decompose_image (re-exported by server.ts)
+- `src/server/handlers/{edit,upscale,decompose,files}.ts` — edit, upscale and decompose handlers; files.ts holds input checks, the dated output dir, saving extras and the inline guard (≤5 MB, ≤8000 px)
 - `src/gemini-retry.ts` — isTransientError, isOverloaded, backoffDelayMs, MAX_ATTEMPTS (retry primitives)
 - `src/agy.ts` — Antigravity CLI backend (`callAgy`, `resolveAgyBin`): subscription-quota images via agy's `image-generator` subagent; `generate_image` `backend: auto` tries it first, then the API
 - `src/agy-throttle.ts` — Serial FIFO queue, post-call spacing (`AGY_MIN_INTERVAL_MS`, default 5s), and hourly cap (`AGY_RATE_LIMIT_PER_HOUR`, default 30) for `agy` subprocesses

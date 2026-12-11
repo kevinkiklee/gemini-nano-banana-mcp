@@ -4,7 +4,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { RateLimiter } from "../security.js";
 import { getClient, type GeminiClient } from "../gemini.js";
-import { EditImageInput, GenerateImageInput, UpscaleImageInput } from "./schemas.js";
+import { DecomposeImageInput, EditImageInput, GenerateImageInput, UpscaleImageInput } from "./schemas.js";
+import { handleDecomposeImage } from "./handlers/decompose.js";
 import { handleGenerateImage } from "./handler.js";
 import { handleEditImage } from "./handlers/edit.js";
 import { handleUpscaleImage } from "./handlers/upscale.js";
@@ -109,6 +110,19 @@ export function createMcpServer(deps: ServerDeps = {}): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
     (params) => handleUpscaleImage(params, rateLimiter, getGeminiClient),
+  );
+
+  server.registerTool(
+    "decompose_image",
+    {
+      title: "Decompose Image",
+      description:
+        "Split an image into layers or transparent object cutouts, or make a depth, surface-normal or segmentation " +
+        "map from it, with Nano Banana 3. Returns several PNG files. Paid Gemini API; each output image is billed.",
+      inputSchema: DecomposeImageInput,
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    },
+    (params) => handleDecomposeImage(params, rateLimiter, getGeminiClient),
   );
 
   const agyInfo = !agy ? "off" : deps.agy === undefined ? `on (${agyOpts.limitPerHour}/hour, serial)` : "on";

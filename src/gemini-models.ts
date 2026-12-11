@@ -47,6 +47,7 @@ export interface ModelOptionCheck {
   background?: string;
   svg?: boolean;
   googleSearch?: boolean;
+  thinking?: string;
 }
 
 /**
@@ -61,5 +62,6 @@ export function assertModelOptions(modelId: string, o: ModelOptionCheck): void {
     throw new Error("Not supported: background needs model nb3.");
   }
   if (o.svg && modelId !== NB3) throw new Error("Not supported: svg needs model nb3.");
+  if (o.thinking && modelId !== NB3) throw new Error("Not supported: thinking needs model nb3.");
   if (o.svg && o.googleSearch) throw new Error("Not supported: svg can't be combined with google_search.");
 }

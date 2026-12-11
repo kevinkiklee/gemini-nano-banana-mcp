@@ -12,6 +12,8 @@ export interface CallGeminiOptions {
   background?: BackgroundMode;
   /** Nano Banana 3 only: return layered SVG plus a flattened PNG preview. */
   svg?: boolean;
+  /** Nano Banana 3 only. Model default is medium. */
+  thinking?: "minimal" | "medium" | "high";
 }
 
 export interface ImageOut {

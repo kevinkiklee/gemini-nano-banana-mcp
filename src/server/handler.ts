@@ -35,7 +35,7 @@ export async function handleGenerateImage(
 ): Promise<ToolResult> {
   try {
     const { prompt, model, aspect_ratio, size, google_search, output_dir, filename, backend = "auto" } = params;
-    const { background, svg = false } = params;
+    const { background, svg = false, thinking } = params;
 
     const secretReason = scanForSecrets(prompt);
     if (secretReason) {
@@ -81,7 +81,7 @@ export async function handleGenerateImage(
         `${background ? `, background=${background}` : ""}${svg ? ", svg" : ""}`);
       image = await callGemini(
         prompt,
-        { modelId, aspectRatio: aspect_ratio, imageSize: size, googleSearch: google_search, background, svg },
+        { modelId, aspectRatio: aspect_ratio, imageSize: size, googleSearch: google_search, background, svg, thinking },
         getGeminiClient(),
         log,
       );

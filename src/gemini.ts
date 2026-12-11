@@ -58,8 +58,8 @@ export async function callGemini(
   client: GeminiClient,
   logger: LogFn = () => {},
 ): Promise<CallGeminiResult> {
-  const { modelId, aspectRatio, googleSearch, background, svg } = options;
-  assertModelOptions(modelId, { aspectRatio, background, svg, googleSearch });
+  const { modelId, aspectRatio, googleSearch, background, svg, thinking } = options;
+  assertModelOptions(modelId, { aspectRatio, background, svg, googleSearch, thinking });
   // Minimal framing — image models can render prompt text verbatim into images.
   const framedPrompt = `Image description: ${prompt}`;
   const imageConfig = buildImageConfig(options);
@@ -74,6 +74,7 @@ export async function callGemini(
       model: modelId, prompt: framedPrompt, aspectRatio, imageSize: imageConfig.imageSize, googleSearch,
       background: background === "auto" ? undefined : background,
       task: svg ? "svg_layering" : undefined,
+      thinkingLevel: thinking,
     }, timeoutMs, client, msgs, logger);
   }
 
@@ -84,6 +85,7 @@ export async function callGemini(
       config: {
         imageConfig,
         tools: googleSearch ? [{ googleSearch: {} }] : undefined,
+        ...(thinking ? { thinkingConfig: { thinkingLevel: thinking.toUpperCase() } } : {}),
       },
     }), timeoutMs),
     "Image model is currently overloaded (503). Try another model " +

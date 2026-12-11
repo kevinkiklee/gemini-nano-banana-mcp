@@ -24,7 +24,12 @@ export interface InteractionRequest {
   background?: string;
   task?: "upscale" | "svg_layering";
   googleSearch?: boolean;
+  /** "image/png" for layers, cutouts and maps (JPEG artifacts ruin them). */
+  mimeType?: string;
+  thinkingLevel?: ThinkingLevel;
 }
+
+export type ThinkingLevel = "minimal" | "medium" | "high";
 
 interface InteractionContent { type?: string; text?: string; data?: string; mime_type?: string }
 interface InteractionStep { type?: string; content?: InteractionContent[] }
@@ -45,12 +50,16 @@ export function buildInteractionParams(r: InteractionRequest): Record<string, un
   if (r.aspectRatio) format.aspect_ratio = r.aspectRatio;
   if (r.imageSize) format.image_size = r.imageSize;
   if (r.background) format.background = r.background;
+  if (r.mimeType) format.mime_type = r.mimeType;
+  const generation: Record<string, unknown> = {};
+  if (r.task) generation.image_config = { task: r.task };
+  if (r.thinkingLevel) generation.thinking_level = r.thinkingLevel;
   return {
     model: r.model,
     store: false,
     input: images.length > 0 ? [...images, ...text] : (r.prompt ?? ""),
     response_format: format,
-    ...(r.task ? { generation_config: { image_config: { task: r.task } } } : {}),
+    ...(Object.keys(generation).length > 0 ? { generation_config: generation } : {}),
     ...(r.googleSearch ? { tools: [{ type: "google_search" }] } : {}),
   };
 }

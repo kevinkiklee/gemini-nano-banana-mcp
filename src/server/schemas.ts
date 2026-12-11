@@ -2,6 +2,7 @@
 
 import * as z from "zod/v4";
 import { MODEL_KEYS } from "../gemini.js";
+import { DECOMPOSE_MODES } from "../gemini-decompose.js";
 
 const ASPECT_RATIOS = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9",
   "1:4", "4:1", "1:8", "8:1"] as const;
@@ -13,6 +14,9 @@ const filename = z.string().optional().describe("Custom filename without extensi
 const imagePath = (what: string) => z.string().min(1).describe(`Path to ${what}. Must resolve within $HOME.`);
 const background = z.enum(BACKGROUNDS).optional().describe(
   "nb3 only. transparent returns a PNG with an alpha channel; auto lets the model decide.",
+);
+const thinking = z.enum(["minimal", "medium", "high"]).optional().describe(
+  "nb3 only. How hard the model reasons before drawing (default medium). high helps text, layout and counts; minimal is fastest.",
 );
 
 export const GenerateImageInput = z.object({
@@ -27,6 +31,7 @@ export const GenerateImageInput = z.object({
   ),
   google_search: z.boolean().default(false).describe("Enable grounded generation."),
   background,
+  thinking,
   svg: z.boolean().default(false).describe(
     "nb3 only. Also return the image as a layered SVG file (plus a PNG preview). Not with google_search.",
   ),
@@ -52,6 +57,7 @@ export const EditImageInput = z.object({
     "an optional PNG mask, the same size as the input: white pixels mark the area to edit, the rest is kept. nb3 only",
   ).optional(),
   background,
+  thinking,
   output_dir: outputDir,
   filename,
 });
@@ -66,3 +72,20 @@ export const UpscaleImageInput = z.object({
 });
 
 export type UpscaleImageParams = z.infer<typeof UpscaleImageInput>;
+
+export const DecomposeImageInput = z.object({
+  image_path: imagePath("the source image (JPEG, PNG, or WebP)"),
+  mode: z.enum(DECOMPOSE_MODES).default("layers").describe(
+    "layers: background plate + one transparent PNG per subject, back to front. objects: one transparent cutout " +
+      "per object. depth: metric depth map. normals: surface normal map. segmentation: one solid color per object.",
+  ),
+  subjects: z.string().max(500).optional().describe(
+    "Optional: which subjects or objects to separate or focus on (e.g. 'the dog, the bench').",
+  ),
+  size: z.enum(["1K", "2K", "4K"]).default("2K").describe("Output resolution. Each output image is billed separately."),
+  thinking,
+  output_dir: outputDir,
+  filename,
+});
+
+export type DecomposeImageParams = z.infer<typeof DecomposeImageInput>;

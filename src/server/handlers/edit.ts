@@ -24,7 +24,7 @@ export async function handleEditImage(
   getGeminiClient: () => GeminiClient,
 ): Promise<ToolResult> {
   try {
-    const { image_path, prompt, model, size, mask_path, background, output_dir, filename } = params;
+    const { image_path, prompt, model, size, mask_path, background, thinking, output_dir, filename } = params;
 
     const secretReason = scanForSecrets(prompt);
     if (secretReason) {
@@ -64,7 +64,7 @@ export async function handleEditImage(
     const modelId = MODEL_MAP[model];
     log("info", `Editing image: model=${model} (${modelId}), size=${imageSize}, mask=${!!mask_path}, input=${input.resolved}`);
 
-    const result = await callGeminiEdit({ images, prompt }, { modelId, imageSize, background }, getGeminiClient(), log);
+    const result = await callGeminiEdit({ images, prompt }, { modelId, imageSize, background, thinking }, getGeminiClient(), log);
     rateLimiter.record();
 
     const paths = await saveImages(dateDir, baseName, result);

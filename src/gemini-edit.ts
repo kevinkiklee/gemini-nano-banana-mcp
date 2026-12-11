@@ -8,7 +8,7 @@ import { withRetries, withTimeout } from "./gemini-retry.js";
 import type { BackgroundMode, CallGeminiResult, GeminiClient, GeminiResponse } from "./gemini-types.js";
 import { assertModelOptions, fitImageSize, timeoutMsFor } from "./gemini-models.js";
 import { extractImages } from "./gemini-response.js";
-import { callInteraction } from "./gemini-interactions.js";
+import { callInteraction, type ThinkingLevel } from "./gemini-interactions.js";
 
 export interface EditImageOptions {
   modelId: string;
@@ -17,6 +17,8 @@ export interface EditImageOptions {
   background?: BackgroundMode;
   /** Nano Banana 3 only: upscale the input image(s) instead of editing. */
   upscale?: boolean;
+  /** Nano Banana 3 only. */
+  thinking?: ThinkingLevel;
 }
 
 export interface InputImage {
@@ -42,8 +44,8 @@ export async function callGeminiEdit(
   client: GeminiClient,
   logger: LogFn = () => {},
 ): Promise<CallGeminiResult> {
-  const { modelId, imageSize, background, upscale } = options;
-  assertModelOptions(modelId, { background });
+  const { modelId, imageSize, background, upscale, thinking } = options;
+  assertModelOptions(modelId, { background, thinking });
   if ((upscale || input.images.some((i) => i.role)) && modelId !== "gemini-nano-banana-3") {
     throw new Error("Not supported: masks and upscaling need model nb3.");
   }
@@ -65,6 +67,7 @@ export async function callGeminiEdit(
       imageSize: size,
       background: bg,
       task: upscale ? "upscale" : undefined,
+      thinkingLevel: thinking,
     }, timeoutMs, client, msgs, logger);
   }
 
@@ -82,6 +85,7 @@ export async function callGeminiEdit(
       config: {
         responseModalities: ["IMAGE", "TEXT"],
         imageConfig: Object.keys(imageConfig).length > 0 ? imageConfig : undefined,
+        ...(thinking ? { thinkingConfig: { thinkingLevel: thinking.toUpperCase() } } : {}),
       },
     }), timeoutMs),
     "Image model is currently overloaded (503). Retry in a few minutes.",

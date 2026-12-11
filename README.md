@@ -5,7 +5,7 @@ A global MCP (Model Context Protocol) server that gives Claude Code the ability 
 ## Features
 
 - **Multi-model support** — Nano Banana 3 (default, up to 8K), Pro, Nano Banana 2 (`flash-2`) and the original Nano Banana (`flash`)
-- **Nano Banana 3 extras** — transparent backgrounds, layered SVG output, masked edits and a separate `upscale_image` tool
+- **Nano Banana 3 extras** — transparent backgrounds, layered SVG output, masked edits, thinking level, `upscale_image`, and `decompose_image` (layers, object cutouts, depth/normal/segmentation maps)
 - **Prompt sanitization** — 28 regex patterns block API keys, tokens, env vars, PEM blocks, DB connection strings, JWTs, and other sensitive data before they reach Google's servers
 - **Output safety filter** — Model-returned text and SDK error messages are quarantined so they can never leak into MCP tool output (the LLM-trusted channel)
 - **Rate limiting** — Configurable sliding-window limiter (default: 20 requests/hour)
@@ -411,6 +411,7 @@ Generates an image using Google Gemini and returns it inline with a saved file p
 | `google_search` | boolean | `false` | Enable grounded generation via Google Search |
 | `background` | `"auto"` \| `"transparent"` \| `"opaque"` | *(model decides)* | `nb3` only. `transparent` returns an RGBA PNG. |
 | `svg` | boolean | `false` | `nb3` only. Also saves a layered `.svg` next to the PNG preview. Not with `google_search`. |
+| `thinking` | `"minimal"` \| `"medium"` \| `"high"` | *(medium)* | `nb3` only. `high` helps exact text, layout and counts; `minimal` is fastest. Ignored by `agy`. |
 | `output_dir` | string | `"~/generated-images/"` | Output directory. **Must resolve to a path within `$HOME`** — paths outside `$HOME` (e.g. `/tmp`, `/etc`) are rejected. `~/` is expanded; relative paths are resolved from the current working directory. |
 | `filename` | string | *(auto)* | Custom filename without extension. 1-200 chars; must contain at least one alphanumeric. Path separators, `..`, and control characters are stripped. |
 | `backend` | `"auto"` \| `"agy"` \| `"api"` | `"auto"` | `auto` tries the Antigravity CLI first and falls back to the API. `agy` is subscription-only. `api` is the paid Gemini API only. `background` and `svg` always use the API (`agy` can't do them). |
@@ -427,7 +428,7 @@ Edits an existing image (JPEG, PNG or WebP, up to 20 MB, inside `$HOME`). Paid A
 | `model` | `"nb3"` | `nb3` or `pro`. |
 | `size` | match input | `1K`–`8K` (`8K` on `nb3` only). |
 | `mask_path` | — | `nb3` only. A PNG the same size as the input: white pixels mark the area to edit; the rest stays. |
-| `background` | — | `nb3` only, as in `generate_image`. |
+| `background`, `thinking` | — | `nb3` only, as in `generate_image`. |
 
 ### `upscale_image`
 
@@ -438,7 +439,21 @@ Upscales an image with Nano Banana 3 without changing its content. Paid API only
 | `image_path` | *(required)* | JPEG, PNG or WebP, up to 20 MB, inside `$HOME`. |
 | `size` | `"4K"` | `2K`, `4K` or `8K`. |
 
-Transparent backgrounds, SVG, masks and upscaling go through Gemini's Interactions API (`v1beta`, `store: false`); `generateContent` rejects their fields. Everything else uses `generateContent`.
+### `decompose_image`
+
+Splits an image or derives maps from it with Nano Banana 3. Always PNG, `thinking: high` by default. Paid API only; **each output image is billed** (layers usually return 3–7). Saved as `<input-name>-<mode>.png`, `-2.png`, …
+
+| `mode` | Output |
+|---|---|
+| `layers` (default) | Opaque inpainted background plate first, then one transparent full-canvas layer per subject, back to front |
+| `objects` | One transparent cutout per object |
+| `depth` | Metric depth map, rainbow, black at 0 m to white at infinity |
+| `normals` | Surface normal map, RGB-encoded |
+| `segmentation` | Each object a solid color, the rest black |
+
+`subjects` (optional) names what to separate or focus on. `size` is `1K`, `2K` (default) or `4K`. Google documents no request field for these modes: each is a fixed prompt (`src/gemini-decompose.ts`). The maps are visual aids, not measurements; a live test put a distant balloon nearer than a kite.
+
+Transparent backgrounds, SVG, masks, upscaling and decomposition go through Gemini's Interactions API (`v1beta`, `store: false`); `generateContent` rejects their fields. Everything else uses `generateContent`.
 
 #### Antigravity CLI backend
 
@@ -521,6 +536,7 @@ src/
   gemini-models.ts      MODEL_MAP, per-model sizes and option checks, per-size timeouts
   gemini-edit.ts        callGeminiEdit: edits, masked edits and upscales
   gemini-interactions.ts  Interactions API calls (background, svg, upscale, masks)
+  gemini-decompose.ts   decompose_image modes: one prompt per mode, PNG, high thinking
   gemini-response.ts    extractImages: primary raster image + extras (SVG, layers)
   gemini-retry.ts       Retry/backoff, withRetries, withTimeout
   agy.ts                Antigravity CLI backend: run agy -p, wait for the image in its brain dir
@@ -533,10 +549,11 @@ src/
   gemini.test.ts
   server/
     server.ts           log(), ToolResult type, createMcpServer() factory
-    schemas.ts          Zod input schemas for all three tools
+    schemas.ts          Zod input schemas for all four tools
     handler.ts          handleGenerateImage() pure tool handler
     handlers/edit.ts    handleEditImage() (optional mask)
     handlers/upscale.ts handleUpscaleImage()
+    handlers/decompose.ts handleDecomposeImage()
     handlers/files.ts   Input-image checks, dated output folder, saving, inline-size guard
     index.ts            Stdio entry point (local / Claude Code)
     http.ts             HTTP server setup, auth gate (timing-safe), main()
