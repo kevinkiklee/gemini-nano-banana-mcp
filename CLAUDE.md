@@ -23,7 +23,13 @@ Shared libraries in `src/`, server entry points in `src/server/`:
 - `src/secret-patterns.ts` — `SECRET_PATTERNS` constant (~28 regexes)
 - `src/security.ts` — `scanForSecrets`, `RateLimiter` class
 - `src/sanitize.ts` — `quarantineModelText` (untrusted model output) and `safeErrorMessage` (error-message allowlist for MCP tool output)
-- `src/gemini.ts` — MODEL_MAP, MODEL_KEYS, callGemini wrapper, lazy client singleton, resetClient
+- `src/gemini-models.ts` — MODEL_MAP, MODEL_KEYS, per-model `imageSize` table (`fitImageSize`), option checks (`assertModelOptions`, static "Not supported:" errors), per-size timeout (`timeoutMsFor`)
+- `src/gemini.ts` — callGemini wrapper, lazy client singleton (`apiVersion: "v1beta"`), resetClient (re-exports the model registry)
+- `src/gemini-edit.ts` — callGeminiEdit: edits, masked edits, upscales
+- `src/gemini-interactions.ts` — Interactions API path (`ai.interactions.create`, `store: false`) for background, svg, upscale and masks. `generateContent` 400s on those fields (verified live 2026-12-10), and Interactions needs v1beta
+- `src/gemini-response.ts` — extractImages: first raster image is primary (shown inline), the rest (SVG, layers) are `extras`
+- `src/server/schemas.ts` — Zod schemas for generate_image, edit_image, upscale_image (re-exported by server.ts)
+- `src/server/handlers/{edit,upscale,files}.ts` — edit and upscale handlers; files.ts holds input checks, the dated output dir, saving extras and the inline guard (≤5 MB, ≤8000 px)
 - `src/gemini-retry.ts` — isTransientError, isOverloaded, backoffDelayMs, MAX_ATTEMPTS (retry primitives)
 - `src/agy.ts` — Antigravity CLI backend (`callAgy`, `resolveAgyBin`): subscription-quota images via agy's `image-generator` subagent; `generate_image` `backend: auto` tries it first, then the API
 - `src/agy-throttle.ts` — Serial FIFO queue, post-call spacing (`AGY_MIN_INTERVAL_MS`, default 5s), and hourly cap (`AGY_RATE_LIMIT_PER_HOUR`, default 30) for `agy` subprocesses
@@ -47,7 +53,7 @@ Tests are colocated per module: `utils.test.ts`, `security.test.ts`, `sanitize.t
 ## Key Dependencies
 
 - `@modelcontextprotocol/sdk` — MCP server framework (import from `@modelcontextprotocol/sdk/server/mcp.js`)
-- `@google/genai` — Google Gemini SDK (`ai.models.generateContent()` with `config.imageConfig.{aspectRatio, imageSize}`; `imageSize` only on Gemini 3 image models)
+- `@google/genai` — Google Gemini SDK (`ai.models.generateContent()` with `config.imageConfig.{aspectRatio, imageSize}`; `imageSize` only on models listed in `MODEL_SIZES`)
 - `zod` — Input validation (import from `zod/v4`)
 
 ## Registration
@@ -62,6 +68,11 @@ Run `pnpm test:coverage` for a coverage report.
 
 ## Models
 
-- `pro` → `gemini-3-pro-image-preview` (highest quality)
-- `flash` → `gemini-2.5-flash-image` (cheapest)
-- `flash-2` → `gemini-3.1-flash-image-preview` (balanced)
+Registry, per-model sizes and timeouts live in `src/gemini-models.ts`.
+
+- `nb3` → `gemini-nano-banana-3` (default; Nano Banana 3, GA 2026-12-08, 1K–8K, paid tier only)
+- `pro` → `gemini-3-pro-image` (Nano Banana Pro, 1K–4K)
+- `flash-2` → `gemini-3.1-flash-image` (Nano Banana 2, the only one with 512)
+- `flash` → `gemini-2.5-flash-image` (no `imageSize`; shuts down 2027-03-15)
+
+The `*-preview` IDs shut down 2026-06-25. `fitImageSize` clamps out-of-range sizes instead of letting the API 400.

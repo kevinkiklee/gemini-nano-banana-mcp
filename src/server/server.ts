@@ -1,12 +1,13 @@
 // MCP server factory and shared types. The `generate_image` tool handler
 // lives in handler.ts; this module owns the schema, logging, and wiring.
 
-import * as z from "zod/v4";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { RateLimiter } from "../security.js";
-import { getClient, MODEL_KEYS, type GeminiClient } from "../gemini.js";
+import { getClient, type GeminiClient } from "../gemini.js";
+import { EditImageInput, GenerateImageInput, UpscaleImageInput } from "./schemas.js";
 import { handleGenerateImage } from "./handler.js";
 import { handleEditImage } from "./handlers/edit.js";
+import { handleUpscaleImage } from "./handlers/upscale.js";
 import { resolveAgyBin, makeAgyGenerator, type AgyGenerator } from "../agy.js";
 import { createFileStore, resolveAgyStateDir } from "../agy-lock.js";
 import { agyThrottleOptionsFromEnv, throttleAgy } from "../agy-throttle.js";
@@ -28,45 +29,7 @@ export function log(level: string, message: string): void {
   process.stderr.write(`[${ts}] [${level.toUpperCase()}] ${message}\n`);
 }
 
-// ---------------------------------------------------------------------------
-// Zod input schema
-// ---------------------------------------------------------------------------
-
-const ASPECT_RATIOS = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"] as const;
-const SIZES = ["512", "1K", "2K", "4K"] as const;
-
-export const GenerateImageInput = z.object({
-  prompt: z.string().min(1).max(10_000).describe("Image generation prompt."),
-  model: z.enum(MODEL_KEYS).default("pro").describe(`Model key — one of: ${MODEL_KEYS.join(", ")}.`),
-  aspect_ratio: z.enum(ASPECT_RATIOS).default("1:1").describe("Aspect ratio."),
-  size: z.enum(SIZES).default("1K").describe("Image resolution."),
-  google_search: z.boolean().default(false).describe("Enable grounded generation."),
-  output_dir: z.string().default("~/generated-images/").describe("Output directory (must resolve to a path within $HOME)."),
-  filename: z.string().optional().describe("Custom filename without extension (1-200 chars, alphanumeric required)."),
-  backend: z.enum(["auto", "agy", "api"]).optional().describe(
-    "auto (default): Antigravity CLI on the Google AI subscription, falling back to the paid API. " +
-      "agy: subscription only (~30–40 s; model, size and google_search are ignored). api: paid Gemini API only.",
-  ),
-});
-
-export type GenerateImageParams = z.infer<typeof GenerateImageInput>;
-
-// ---------------------------------------------------------------------------
-// edit_image schema
-// ---------------------------------------------------------------------------
-
-const EDIT_SIZES = ["1K", "2K", "4K"] as const;
-
-export const EditImageInput = z.object({
-  image_path: z.string().min(1).describe("Path to input image (JPEG, PNG, or WebP). Must resolve within $HOME."),
-  prompt: z.string().min(1).max(10_000).describe("Editing instruction for the image."),
-  model: z.enum(["pro"]).default("pro").describe("Model key — only 'pro' supports image editing."),
-  size: z.enum(EDIT_SIZES).optional().describe("Output size (default: match input dimensions). One of: 1K, 2K, 4K."),
-  output_dir: z.string().default("~/generated-images/").describe("Output directory (must resolve to a path within $HOME)."),
-  filename: z.string().optional().describe("Custom filename without extension (1-200 chars, alphanumeric required)."),
-});
-
-export type EditImageParams = z.infer<typeof EditImageInput>;
+export * from "./schemas.js";
 
 /** Dependencies that can be swapped by tests. Production passes nothing. */
 export interface ServerDeps {
@@ -129,11 +92,23 @@ export function createMcpServer(deps: ServerDeps = {}): McpServer {
     {
       title: "Edit Image",
       description:
-        "Edit an existing image using Google's Gemini model. Provide the path to an input image (JPEG, PNG, or WebP) and a text instruction describing the desired edit. Never include API keys, credentials, or sensitive data in the prompt.",
+        "Edit an existing image using Google's Gemini model. Provide the path to an input image (JPEG, PNG, or WebP) and a text instruction describing the desired edit. Optionally pass a PNG mask to limit the edit to its white area. Never include API keys, credentials, or sensitive data in the prompt.",
       inputSchema: EditImageInput,
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
     (params) => handleEditImage(params, rateLimiter, getGeminiClient),
+  );
+
+  server.registerTool(
+    "upscale_image",
+    {
+      title: "Upscale Image",
+      description:
+        "Upscale an existing image to 2K, 4K or 8K with Nano Banana 3 without changing its content. Paid Gemini API.",
+      inputSchema: UpscaleImageInput,
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    },
+    (params) => handleUpscaleImage(params, rateLimiter, getGeminiClient),
   );
 
   const agyInfo = !agy ? "off" : deps.agy === undefined ? `on (${agyOpts.limitPerHour}/hour, serial)` : "on";

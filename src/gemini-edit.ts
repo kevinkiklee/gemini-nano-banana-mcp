@@ -1,28 +1,39 @@
-// Gemini image-editing wrapper: reads an input image, sends it with a text
-// prompt, and extracts the edited image from the response. Reuses retry/
-// backoff and quarantine infrastructure from gemini.ts and gemini-retry.ts.
+// Gemini image-input wrapper: sends one or more input images (with an
+// optional prompt) and extracts the result. Backs `edit_image` (prompt, with
+// an optional mask) and `upscale_image` (task UPSCALE, no prompt). Reuses the
+// retry/timeout and quarantine primitives shared with gemini.ts.
 
-import { quarantineModelText, type LogFn } from "./sanitize.js";
-import {
-  isTransientError, isOverloaded, delay, backoffDelayMs, MAX_ATTEMPTS,
-} from "./gemini-retry.js";
-import type {
-  CallGeminiResult, GeminiClient, GeminiResponse,
-} from "./gemini-types.js";
+import type { LogFn } from "./sanitize.js";
+import { withRetries, withTimeout } from "./gemini-retry.js";
+import type { BackgroundMode, CallGeminiResult, GeminiClient, GeminiResponse } from "./gemini-types.js";
+import { assertModelOptions, fitImageSize, timeoutMsFor } from "./gemini-models.js";
+import { extractImages } from "./gemini-response.js";
+import { callInteraction } from "./gemini-interactions.js";
 
 export interface EditImageOptions {
   modelId: string;
   imageSize?: string;
+  /** Nano Banana 3 only. */
+  background?: BackgroundMode;
+  /** Nano Banana 3 only: upscale the input image(s) instead of editing. */
+  upscale?: boolean;
+}
+
+export interface InputImage {
+  base64Data: string;
+  mimeType: string;
+  /** Masked edit: the image to edit, and a same-size PNG whose white pixels mark the area. */
+  role?: "base" | "mask";
 }
 
 export interface EditImageInput {
-  base64Data: string;
-  mimeType: string;
-  prompt: string;
+  images: InputImage[];
+  /** Required for edits; must be omitted for upscales (the API rejects text). */
+  prompt?: string;
 }
 
 /**
- * Send an image + text prompt to Gemini for editing. Returns the edited image.
+ * Send images (+ prompt) to Gemini and return the resulting image(s).
  * Retries on 429/503/network up to MAX_ATTEMPTS with full-jitter backoff.
  */
 export async function callGeminiEdit(
@@ -31,76 +42,50 @@ export async function callGeminiEdit(
   client: GeminiClient,
   logger: LogFn = () => {},
 ): Promise<CallGeminiResult> {
-  const { base64Data, mimeType, prompt } = input;
-  const { modelId, imageSize } = options;
+  const { modelId, imageSize, background, upscale } = options;
+  assertModelOptions(modelId, { background });
+  if ((upscale || input.images.some((i) => i.role)) && modelId !== "gemini-nano-banana-3") {
+    throw new Error("Not supported: masks and upscaling need model nb3.");
+  }
 
-  const contents = [
-    { inlineData: { mimeType, data: base64Data } },
-    { text: prompt },
-  ];
+  const size = imageSize ? fitImageSize(modelId, imageSize) : undefined;
+  const timeoutMs = timeoutMsFor(size);
+  const msgs = {
+    blocked: "Image editing blocked by Gemini safety filters. Try rephrasing the prompt.",
+    noImage: "Model did not return an edited image",
+  };
 
+  // Masks, upscaling and background exist only on the Interactions API.
+  const bg = background === "auto" ? undefined : background;
+  if (upscale || bg || input.images.some((i) => i.role)) {
+    return callInteraction({
+      model: modelId,
+      prompt: input.prompt,
+      images: input.images.map((i) => ({ data: i.base64Data, mimeType: i.mimeType, role: i.role })),
+      imageSize: size,
+      background: bg,
+      task: upscale ? "upscale" : undefined,
+    }, timeoutMs, client, msgs, logger);
+  }
+
+  const contents: Record<string, unknown>[] = input.images.map((img) => ({
+    inlineData: { mimeType: img.mimeType, data: img.base64Data },
+  }));
+  if (input.prompt) contents.push({ text: input.prompt });
   const imageConfig: Record<string, string> = {};
-  if (imageSize) imageConfig.imageSize = imageSize;
+  if (size) imageConfig.imageSize = size;
 
-  const makeRequest = (): Promise<GeminiResponse> => {
-    let timer: ReturnType<typeof setTimeout>;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error("Gemini API timeout after 60s")), 60_000);
-    });
-    const request = client.models.generateContent({
+  const response = await withRetries<GeminiResponse>(
+    () => withTimeout(() => client.models.generateContent({
       model: modelId,
       contents,
       config: {
         responseModalities: ["IMAGE", "TEXT"],
         imageConfig: Object.keys(imageConfig).length > 0 ? imageConfig : undefined,
       },
-    });
-    return Promise.race([request, timeout]).finally(() => clearTimeout(timer));
-  };
+    }), timeoutMs),
+    "Image model is currently overloaded (503). Retry in a few minutes.",
+  );
 
-  let response: GeminiResponse | undefined;
-  let lastErr: unknown;
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-    try {
-      response = await makeRequest();
-      lastErr = undefined;
-      break;
-    } catch (err: unknown) {
-      lastErr = err;
-      if (!isTransientError(err) || attempt === MAX_ATTEMPTS - 1) {
-        if (isOverloaded(err)) {
-          throw new Error(
-            "Image model is currently overloaded (503). Retry in a few minutes.",
-          );
-        }
-        throw err;
-      }
-      await delay(backoffDelayMs(attempt + 1));
-    }
-  }
-  if (!response) throw lastErr ?? new Error("Gemini API failed without response");
-
-  const candidates = response.candidates;
-  if (!candidates || candidates.length === 0) {
-    throw new Error("Image editing blocked by Gemini safety filters. Try rephrasing the prompt.");
-  }
-
-  const parts = candidates[0]?.content?.parts;
-  if (!parts || parts.length === 0) {
-    throw new Error("No content returned from Gemini API.");
-  }
-
-  // Extract image and optional text from the response
-  const imagePart = parts.find((p) => p.inlineData);
-  if (!imagePart?.inlineData) {
-    const textPart = parts.find((p) => p.text);
-    quarantineModelText(textPart?.text, logger);
-    throw new Error("Model did not return an edited image");
-  }
-
-  const { data, mimeType: outMime } = imagePart.inlineData;
-  if (!data) throw new Error("No image data returned from Gemini API.");
-
-  const buffer = Buffer.from(data, "base64");
-  return { buffer, base64: data, mimeType: outMime ?? "image/png" };
+  return extractImages(response, msgs, logger);
 }

@@ -1,19 +1,15 @@
 // Pure handler for the `generate_image` tool. Extracted from server.ts so
 // both modules stay under the 150-line convention.
 
-import * as path from "node:path";
-import * as fs from "node:fs/promises";
 import { scanForSecrets, RateLimiter } from "../security.js";
-import {
-  expandTilde, validateOutputDir, sanitizeFilename,
-  generateFilename, mimeToExtension, getUniqueFilepath,
-} from "../utils.js";
+import { sanitizeFilename, generateFilename } from "../utils.js";
 import { callGemini, MODEL_MAP, type GeminiClient, type CallGeminiResult } from "../gemini.js";
 import type { AgyGenerator } from "../agy.js";
 import { AgyRateLimitError } from "../agy-throttle.js";
 import { safeErrorMessage } from "../sanitize.js";
 import { log } from "./server.js";
 import type { GenerateImageParams, ToolResult } from "./server.js";
+import { makeDateDir, saveImages, imageResult } from "./handlers/files.js";
 
 const errorResult = (text: string): ToolResult => ({
   isError: true as const,
@@ -39,6 +35,7 @@ export async function handleGenerateImage(
 ): Promise<ToolResult> {
   try {
     const { prompt, model, aspect_ratio, size, google_search, output_dir, filename, backend = "auto" } = params;
+    const { background, svg = false } = params;
 
     const secretReason = scanForSecrets(prompt);
     if (secretReason) {
@@ -49,23 +46,17 @@ export async function handleGenerateImage(
     if (backend === "agy" && !agy) {
       return errorResult("agy backend unavailable: Antigravity CLI not found. Set AGY_BIN or use backend: 'api'.");
     }
+    // agy can't do transparency or SVG; it would silently return a plain image.
+    const apiOnly = svg || (background !== undefined && background !== "auto");
+    if (apiOnly && backend === "agy") {
+      return errorResult("Not supported: background and svg need backend 'api' or 'auto'.");
+    }
 
-    const resolvedDir = expandTilde(output_dir);
-    validateOutputDir(resolvedDir);
-
-    const now = new Date();
-    const dateDir = path.join(
-      resolvedDir,
-      String(now.getFullYear()),
-      String(now.getMonth() + 1).padStart(2, "0"),
-      String(now.getDate()).padStart(2, "0"),
-    );
-    await fs.mkdir(dateDir, { recursive: true, mode: 0o700 });
-
+    const dateDir = await makeDateDir(output_dir);
     const baseName = filename ? sanitizeFilename(filename) : generateFilename(prompt);
     let image: CallGeminiResult | undefined;
     let used = "api";
-    if (backend !== "api" && agy) {
+    if (backend !== "api" && agy && !apiOnly) {
       log("info", `Generating image via agy: aspect_ratio=${aspect_ratio}`);
       try {
         image = await agy(prompt, aspect_ratio);
@@ -86,10 +77,11 @@ export async function handleGenerateImage(
         return errorResult(rateLimitMsg);
       }
       const modelId = MODEL_MAP[model];
-      log("info", `Generating image: model=${model} (${modelId}), size=${size}, aspect_ratio=${aspect_ratio}`);
+      log("info", `Generating image: model=${model} (${modelId}), size=${size}, aspect_ratio=${aspect_ratio}` +
+        `${background ? `, background=${background}` : ""}${svg ? ", svg" : ""}`);
       image = await callGemini(
         prompt,
-        { modelId, aspectRatio: aspect_ratio, imageSize: size, googleSearch: google_search },
+        { modelId, aspectRatio: aspect_ratio, imageSize: size, googleSearch: google_search, background, svg },
         getGeminiClient(),
         log,
       );
@@ -97,19 +89,10 @@ export async function handleGenerateImage(
       // consumed quota, so any later local failure must still count.
       rateLimiter.record();
     }
-    const { buffer, base64: base64Data, mimeType } = image;
 
-    const ext = mimeToExtension(mimeType);
-    const outputPath = await getUniqueFilepath(dateDir, baseName, ext);
-    await fs.writeFile(outputPath, buffer, { mode: 0o600 });
-    log("info", `Image saved: ${outputPath}`);
-
-    return {
-      content: [
-        { type: "text", text: `Image saved to: ${outputPath} (backend: ${used})` },
-        { type: "image", data: base64Data, mimeType },
-      ],
-    };
+    const paths = await saveImages(dateDir, baseName, image);
+    log("info", `Image saved: ${paths.join(", ")}`);
+    return imageResult("Image saved", paths, image, ` (backend: ${used})`);
   } catch (err: unknown) {
     const raw = err instanceof Error ? err.message : String(err);
     log("error", `Generation failed: ${raw}`);

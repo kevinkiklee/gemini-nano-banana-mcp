@@ -4,7 +4,8 @@ A global MCP (Model Context Protocol) server that gives Claude Code the ability 
 
 ## Features
 
-- **Multi-model support** — Choose between Pro (highest quality), Flash (cheapest), and Flash-2 (balanced)
+- **Multi-model support** — Nano Banana 3 (default, up to 8K), Pro, Nano Banana 2 (`flash-2`) and the original Nano Banana (`flash`)
+- **Nano Banana 3 extras** — transparent backgrounds, layered SVG output, masked edits and a separate `upscale_image` tool
 - **Prompt sanitization** — 28 regex patterns block API keys, tokens, env vars, PEM blocks, DB connection strings, JWTs, and other sensitive data before they reach Google's servers
 - **Output safety filter** — Model-returned text and SDK error messages are quarantined so they can never leak into MCP tool output (the LLM-trusted channel)
 - **Rate limiting** — Configurable sliding-window limiter (default: 20 requests/hour)
@@ -404,13 +405,40 @@ Generates an image using Google Gemini and returns it inline with a saved file p
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `prompt` | string | *(required)* | Image generation prompt (1-10,000 chars). Prompts containing detected secrets are blocked. |
-| `model` | `"pro"` \| `"flash"` \| `"flash-2"` | `"pro"` | Model selection (see below) |
-| `aspect_ratio` | string | `"1:1"` | One of: `1:1`, `2:3`, `3:2`, `3:4`, `4:3`, `4:5`, `5:4`, `9:16`, `16:9`, `21:9` |
-| `size` | `"512"` \| `"1K"` \| `"2K"` \| `"4K"` | `"1K"` | Output resolution. `512` is fastest/cheapest; `4K` is highest fidelity. |
+| `model` | `"nb3"` \| `"pro"` \| `"flash"` \| `"flash-2"` | `"nb3"` | Model selection (see below) |
+| `aspect_ratio` | string | `"1:1"` | One of: `1:1`, `2:3`, `3:2`, `3:4`, `4:3`, `4:5`, `5:4`, `9:16`, `16:9`, `21:9`, plus `1:4`, `4:1`, `1:8`, `8:1` on `nb3` and `flash-2` |
+| `size` | `"512"` \| `"1K"` \| `"2K"` \| `"4K"` \| `"8K"` | `"1K"` | Output resolution. `8K` is `nb3` only (clamped to `4K` elsewhere); `512` is `flash-2` only (raised to `1K` elsewhere). `4K`/`8K` get a 180 s timeout. |
 | `google_search` | boolean | `false` | Enable grounded generation via Google Search |
+| `background` | `"auto"` \| `"transparent"` \| `"opaque"` | *(model decides)* | `nb3` only. `transparent` returns an RGBA PNG. |
+| `svg` | boolean | `false` | `nb3` only. Also saves a layered `.svg` next to the PNG preview. Not with `google_search`. |
 | `output_dir` | string | `"~/generated-images/"` | Output directory. **Must resolve to a path within `$HOME`** — paths outside `$HOME` (e.g. `/tmp`, `/etc`) are rejected. `~/` is expanded; relative paths are resolved from the current working directory. |
 | `filename` | string | *(auto)* | Custom filename without extension. 1-200 chars; must contain at least one alphanumeric. Path separators, `..`, and control characters are stripped. |
-| `backend` | `"auto"` \| `"agy"` \| `"api"` | `"auto"` | `auto` tries the Antigravity CLI first and falls back to the API. `agy` is subscription-only. `api` is the paid Gemini API only. |
+| `backend` | `"auto"` \| `"agy"` \| `"api"` | `"auto"` | `auto` tries the Antigravity CLI first and falls back to the API. `agy` is subscription-only. `api` is the paid Gemini API only. `background` and `svg` always use the API (`agy` can't do them). |
+
+Images over 5 MB or 8000 px a side (every 8K image) are saved but not shown inline; the reply says so.
+
+### `edit_image`
+
+Edits an existing image (JPEG, PNG or WebP, up to 20 MB, inside `$HOME`). Paid API only.
+
+| Parameter | Default | Description |
+|---|---|---|
+| `image_path`, `prompt` | *(required)* | The image and the edit instruction. |
+| `model` | `"nb3"` | `nb3` or `pro`. |
+| `size` | match input | `1K`–`8K` (`8K` on `nb3` only). |
+| `mask_path` | — | `nb3` only. A PNG the same size as the input: white pixels mark the area to edit; the rest stays. |
+| `background` | — | `nb3` only, as in `generate_image`. |
+
+### `upscale_image`
+
+Upscales an image with Nano Banana 3 without changing its content. Paid API only. Saved as `<input-name>-<size>.<ext>` unless `filename` is set.
+
+| Parameter | Default | Description |
+|---|---|---|
+| `image_path` | *(required)* | JPEG, PNG or WebP, up to 20 MB, inside `$HOME`. |
+| `size` | `"4K"` | `2K`, `4K` or `8K`. |
+
+Transparent backgrounds, SVG, masks and upscaling go through Gemini's Interactions API (`v1beta`, `store: false`); `generateContent` rejects their fields. Everything else uses `generateContent`.
 
 #### Antigravity CLI backend
 
@@ -426,13 +454,16 @@ If the Antigravity CLI (`agy`) is installed and signed in, `generate_image` runs
 
 ### Models
 
-| Key | Gemini Model ID | Best For |
-|---|---|---|
-| `pro` | `gemini-3-pro-image-preview` | Highest quality output |
-| `flash` | `gemini-2.5-flash-image` | Fast and cheapest |
-| `flash-2` | `gemini-3.1-flash-image-preview` | Balanced quality/speed |
+| Key | Gemini Model ID | Name | Sizes | API price per image |
+|---|---|---|---|---|
+| `nb3` (default) | `gemini-nano-banana-3` | Nano Banana 3 (GA 2026-12-08) | 1K–8K | 1K $0.034 · 2K $0.050 · 4K $0.113 · 8K $0.340 |
+| `pro` | `gemini-3-pro-image` | Nano Banana Pro | 1K–4K | 1K/2K $0.134 · 4K $0.24 |
+| `flash-2` | `gemini-3.1-flash-image` | Nano Banana 2 | 512–4K | 1K $0.067 |
+| `flash` | `gemini-2.5-flash-image` | Nano Banana (shuts down 2027-03-15) | fixed | $0.039 |
 
-**Cost tip:** Use `model="flash"` and `size="512"` for quick drafts. Reserve `model="pro"` and larger sizes for final output.
+`edit_image` takes `nb3` (default) or `pro`. Nano Banana 3 is paid-tier only on the Gemini API and rejects `temperature`, `topP`, `topK` and `seed` (this server sends none of them).
+
+**Cost tip:** `nb3` at `1K` is the cheapest per image and the newest model. Use `8K` only when you need it: it costs about 10× a 1K image.
 
 - **Prompt sanitization** — 28 regex patterns scan every prompt for API keys (OpenAI, Google, AWS, Stripe, Anthropic, GitHub), tokens (Slack, GitLab, JWT, Bearer), PEM private keys, DB connection strings with embedded credentials, env vars, sensitive paths, and long base64 blobs. Matching prompts are blocked with an error.
 - **Untrusted-output quarantine** — Text that Gemini returns in place of an image is sanitized (ANSI/control chars/bidi overrides stripped) and only logged — never embedded into tool output, where the calling LLM would treat it as trusted context.
@@ -486,7 +517,12 @@ src/
   secret-patterns.ts    Single source of truth for credential-shape regexes
   security.ts           scanForSecrets, RateLimiter class
   sanitize.ts           quarantineModelText + safeErrorMessage (untrusted-output filters)
-  gemini.ts             MODEL_MAP, callGemini wrapper, lazy client singleton, resetClient
+  gemini.ts             callGemini wrapper, lazy client singleton (v1beta), resetClient
+  gemini-models.ts      MODEL_MAP, per-model sizes and option checks, per-size timeouts
+  gemini-edit.ts        callGeminiEdit: edits, masked edits and upscales
+  gemini-interactions.ts  Interactions API calls (background, svg, upscale, masks)
+  gemini-response.ts    extractImages: primary raster image + extras (SVG, layers)
+  gemini-retry.ts       Retry/backoff, withRetries, withTimeout
   agy.ts                Antigravity CLI backend: run agy -p, wait for the image in its brain dir
   agy-throttle.ts       Serial FIFO queue, post-call spacing, and hourly cap for agy subprocesses
   agy-lock.ts           Cross-process lockfile (stale-PID recovery) + atomic throttle state store
@@ -496,8 +532,12 @@ src/
   sanitize.test.ts
   gemini.test.ts
   server/
-    server.ts           log(), Zod schema, ToolResult type, createMcpServer() factory
+    server.ts           log(), ToolResult type, createMcpServer() factory
+    schemas.ts          Zod input schemas for all three tools
     handler.ts          handleGenerateImage() pure tool handler
+    handlers/edit.ts    handleEditImage() (optional mask)
+    handlers/upscale.ts handleUpscaleImage()
+    handlers/files.ts   Input-image checks, dated output folder, saving, inline-size guard
     index.ts            Stdio entry point (local / Claude Code)
     http.ts             HTTP server setup, auth gate (timing-safe), main()
     http-routes.ts      MCP POST/GET/DELETE route handlers

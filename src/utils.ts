@@ -11,6 +11,7 @@ const MIME_EXT_MAP: Record<string, string> = {
   "image/png": ".png",
   "image/jpeg": ".jpeg",
   "image/webp": ".webp",
+  "image/svg+xml": ".svg",
 };
 
 /**

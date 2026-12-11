@@ -1,15 +1,49 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { MODEL_MAP, MODEL_KEYS, MAX_ATTEMPTS, backoffDelayMs, callGemini, isTransientError, getClient, resetClient } from "./gemini.js";
+import {
+  MODEL_MAP, MODEL_KEYS, MAX_ATTEMPTS, backoffDelayMs, callGemini, isTransientError, getClient, resetClient,
+  fitImageSize, timeoutMsFor,
+} from "./gemini.js";
 
 describe("MODEL_MAP", () => {
-  it("maps 'pro' to gemini-3-pro-image-preview", () => {
-    expect(MODEL_MAP.pro).toBe("gemini-3-pro-image-preview");
+  it("maps 'nb3' to gemini-nano-banana-3", () => {
+    expect(MODEL_MAP.nb3).toBe("gemini-nano-banana-3");
+  });
+  it("maps 'pro' to gemini-3-pro-image", () => {
+    expect(MODEL_MAP.pro).toBe("gemini-3-pro-image");
   });
   it("maps 'flash' to gemini-2.5-flash-image", () => {
     expect(MODEL_MAP.flash).toBe("gemini-2.5-flash-image");
   });
-  it("maps 'flash-2' to gemini-3.1-flash-image-preview", () => {
-    expect(MODEL_MAP["flash-2"]).toBe("gemini-3.1-flash-image-preview");
+  it("maps 'flash-2' to gemini-3.1-flash-image", () => {
+    expect(MODEL_MAP["flash-2"]).toBe("gemini-3.1-flash-image");
+  });
+  it("uses no shut-down preview IDs", () => {
+    for (const id of Object.values(MODEL_MAP)) expect(id).not.toMatch(/preview/);
+  });
+});
+
+describe("fitImageSize", () => {
+  it("passes 8K through on nb3 and clamps it to 4K on pro and flash-2", () => {
+    expect(fitImageSize("gemini-nano-banana-3", "8K")).toBe("8K");
+    expect(fitImageSize("gemini-3-pro-image", "8K")).toBe("4K");
+    expect(fitImageSize("gemini-3.1-flash-image", "8K")).toBe("4K");
+  });
+  it("lifts 512 to 1K on nb3 and pro, keeps it on flash-2", () => {
+    expect(fitImageSize("gemini-nano-banana-3", "512")).toBe("1K");
+    expect(fitImageSize("gemini-3-pro-image", "512")).toBe("1K");
+    expect(fitImageSize("gemini-3.1-flash-image", "512")).toBe("512");
+  });
+  it("omits imageSize for models without size control", () => {
+    expect(fitImageSize("gemini-2.5-flash-image", "2K")).toBeUndefined();
+  });
+});
+
+describe("timeoutMsFor", () => {
+  it("gives 4K and 8K a longer timeout", () => {
+    expect(timeoutMsFor("1K")).toBe(60_000);
+    expect(timeoutMsFor(undefined)).toBe(60_000);
+    expect(timeoutMsFor("4K")).toBe(180_000);
+    expect(timeoutMsFor("8K")).toBe(180_000);
   });
 });
 
@@ -21,7 +55,7 @@ describe("MODEL_KEYS", () => {
 });
 
 describe("callGemini", () => {
-  const defaultOpts = { modelId: "gemini-3-pro-image-preview", aspectRatio: "1:1", imageSize: "1K", googleSearch: false };
+  const defaultOpts = { modelId: "gemini-3-pro-image", aspectRatio: "1:1", imageSize: "1K", googleSearch: false };
 
   afterEach(() => {
     vi.useRealTimers();
@@ -108,7 +142,7 @@ describe("callGemini", () => {
     expect(cfg.imageSize).toBe("1K");
   });
 
-  it("falls back to 1K when 512 is requested on gemini-3-pro-image-preview", async () => {
+  it("falls back to 1K when 512 is requested on gemini-3-pro-image", async () => {
     const fakeBase64 = Buffer.from("fake").toString("base64");
     const mockClient = {
       models: {
@@ -122,7 +156,7 @@ describe("callGemini", () => {
     expect(cfg.imageSize).toBe("1K");
   });
 
-  it("allows 512 on gemini-3.1-flash-image-preview", async () => {
+  it("allows 512 on gemini-3.1-flash-image", async () => {
     const fakeBase64 = Buffer.from("fake").toString("base64");
     const mockClient = {
       models: {
@@ -131,9 +165,24 @@ describe("callGemini", () => {
         }),
       },
     };
-    await callGemini("test", { ...defaultOpts, modelId: "gemini-3.1-flash-image-preview", imageSize: "512" }, mockClient as any);
+    await callGemini("test", { ...defaultOpts, modelId: "gemini-3.1-flash-image", imageSize: "512" }, mockClient as any);
     const cfg = mockClient.models.generateContent.mock.calls[0][0].config.imageConfig;
     expect(cfg.imageSize).toBe("512");
+  });
+
+  it("sends 8K to gemini-nano-banana-3", async () => {
+    const fakeBase64 = Buffer.from("fake").toString("base64");
+    const mockClient = {
+      models: {
+        generateContent: vi.fn().mockResolvedValue({
+          candidates: [{ content: { parts: [{ inlineData: { data: fakeBase64, mimeType: "image/png" } }] } }],
+        }),
+      },
+    };
+    await callGemini("test", { ...defaultOpts, modelId: "gemini-nano-banana-3", imageSize: "8K" }, mockClient as any);
+    const call = mockClient.models.generateContent.mock.calls[0][0];
+    expect(call.model).toBe("gemini-nano-banana-3");
+    expect(call.config.imageConfig.imageSize).toBe("8K");
   });
 
   it("surfaces a friendly overloaded message after exhausting retries on 503", async () => {

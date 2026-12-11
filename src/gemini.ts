@@ -3,28 +3,18 @@
 // (see docs/specs/2026-04-06-prompt-injection-hardening-design.md).
 
 import { GoogleGenAI } from "@google/genai";
-import { quarantineModelText, type LogFn } from "./sanitize.js";
-import {
-  isTransientError, isOverloaded, delay, backoffDelayMs, MAX_ATTEMPTS,
-} from "./gemini-retry.js";
-import type {
-  CallGeminiOptions, CallGeminiResult, GeminiClient, GeminiResponse,
-} from "./gemini-types.js";
+import type { LogFn } from "./sanitize.js";
+import { withRetries, withTimeout } from "./gemini-retry.js";
+import type { CallGeminiOptions, CallGeminiResult, GeminiClient, GeminiResponse } from "./gemini-types.js";
+import { assertModelOptions, fitImageSize, timeoutMsFor } from "./gemini-models.js";
+import { extractImages } from "./gemini-response.js";
+import { callInteraction } from "./gemini-interactions.js";
 
-export type { CallGeminiOptions, CallGeminiResult, GeminiClient } from "./gemini-types.js";
+export type { CallGeminiOptions, CallGeminiResult, GeminiClient, ImageOut } from "./gemini-types.js";
 export { isTransientError, backoffDelayMs, MAX_ATTEMPTS } from "./gemini-retry.js";
-
-export const MODEL_MAP = {
-  pro: "gemini-3-pro-image-preview",
-  flash: "gemini-2.5-flash-image",
-  "flash-2": "gemini-3.1-flash-image-preview",
-} as const;
-
-export type ModelKey = keyof typeof MODEL_MAP;
-
-/** Tuple of accepted model keys — derived from MODEL_MAP so the Zod
- *  enum in server.ts can't drift out of sync if a new model is added. */
-export const MODEL_KEYS = Object.keys(MODEL_MAP) as [ModelKey, ...ModelKey[]];
+export {
+  MODEL_MAP, MODEL_KEYS, type ModelKey, fitImageSize, timeoutMsFor, assertModelOptions,
+} from "./gemini-models.js";
 
 let aiClient: GoogleGenAI | null = null;
 
@@ -32,7 +22,9 @@ export function getClient(): GoogleGenAI {
   if (!aiClient) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) throw new Error("GEMINI_API_KEY environment variable is not set");
-    aiClient = new GoogleGenAI({ apiKey });
+    // v1beta: the Interactions API defaults to v1, which rejects image_config,
+    // background and annotations. generateContent already used v1beta.
+    aiClient = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: "v1beta" } });
   }
   return aiClient;
 }
@@ -42,22 +34,23 @@ export function resetClient(): void {
   aiClient = null;
 }
 
-const NO_512_MODELS = new Set(["gemini-3-pro-image-preview"]);
-
-/** Per Gemini docs, only the Gemini 3 image models accept `imageSize`. */
-function buildImageConfig(modelId: string, aspectRatio: string, imageSize: string) {
-  const cfg: { aspectRatio: string; imageSize?: string } = { aspectRatio };
-  if (modelId.startsWith("gemini-3")) {
-    cfg.imageSize = (imageSize === "512" && NO_512_MODELS.has(modelId)) ? "1K" : imageSize;
-  }
+/** SDK `imageConfig` for a plain generateContent call. */
+export function buildImageConfig(o: CallGeminiOptions): Record<string, string> {
+  const cfg: Record<string, string> = { aspectRatio: o.aspectRatio };
+  const size = fitImageSize(o.modelId, o.imageSize);
+  if (size) cfg.imageSize = size;
   return cfg;
 }
 
+/** background transparent/opaque and svg exist only on the Interactions API. */
+export function needsInteractions(o: { background?: string; svg?: boolean }): boolean {
+  return !!o.svg || (o.background !== undefined && o.background !== "auto");
+}
+
 /**
- * Call Gemini and extract the generated image. Retries on 429/503/network up
- * to MAX_ATTEMPTS with full-jitter backoff. Preview-tier image models 503
- * frequently; pro in particular suffers documented capacity events so the
- * final error recommends switching tiers.
+ * Call Gemini and extract the generated image(s). Retries on 429/503/network
+ * up to MAX_ATTEMPTS with full-jitter backoff. Image models hit capacity
+ * events (pro most often), so the final error recommends switching models.
  */
 export async function callGemini(
   prompt: string,
@@ -65,68 +58,37 @@ export async function callGemini(
   client: GeminiClient,
   logger: LogFn = () => {},
 ): Promise<CallGeminiResult> {
-  const { modelId, aspectRatio, imageSize, googleSearch } = options;
+  const { modelId, aspectRatio, googleSearch, background, svg } = options;
+  assertModelOptions(modelId, { aspectRatio, background, svg, googleSearch });
   // Minimal framing — image models can render prompt text verbatim into images.
   const framedPrompt = `Image description: ${prompt}`;
+  const imageConfig = buildImageConfig(options);
+  const timeoutMs = timeoutMsFor(imageConfig.imageSize);
+  const msgs = {
+    blocked: "Image generation blocked by Gemini safety filters. Try rephrasing the prompt.",
+    noImage: "Model did not return an image",
+  };
 
-  const makeRequest = (): Promise<GeminiResponse> => {
-    let timer: ReturnType<typeof setTimeout>;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error("Gemini API timeout after 60s")), 60_000);
-    });
-    const request = client.models.generateContent({
+  if (needsInteractions(options)) {
+    return callInteraction({
+      model: modelId, prompt: framedPrompt, aspectRatio, imageSize: imageConfig.imageSize, googleSearch,
+      background: background === "auto" ? undefined : background,
+      task: svg ? "svg_layering" : undefined,
+    }, timeoutMs, client, msgs, logger);
+  }
+
+  const response = await withRetries<GeminiResponse>(
+    () => withTimeout(() => client.models.generateContent({
       model: modelId,
       contents: framedPrompt,
       config: {
-        imageConfig: buildImageConfig(modelId, aspectRatio, imageSize),
+        imageConfig,
         tools: googleSearch ? [{ googleSearch: {} }] : undefined,
       },
-    });
-    return Promise.race([request, timeout]).finally(() => clearTimeout(timer));
-  };
+    }), timeoutMs),
+    "Image model is currently overloaded (503). Try another model " +
+      "(nb3, flash-2 or flash) or retry in a few minutes.",
+  );
 
-  let response: GeminiResponse | undefined;
-  let lastErr: unknown;
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-    try {
-      response = await makeRequest();
-      lastErr = undefined;
-      break;
-    } catch (err: unknown) {
-      lastErr = err;
-      if (!isTransientError(err) || attempt === MAX_ATTEMPTS - 1) {
-        if (isOverloaded(err)) {
-          throw new Error(
-            "Image model is currently overloaded (503). Try model: 'flash-2' " +
-              "(gemini-3.1-flash-image-preview) or retry in a few minutes.",
-          );
-        }
-        throw err;
-      }
-      await delay(backoffDelayMs(attempt + 1));
-    }
-  }
-  if (!response) throw lastErr ?? new Error("Gemini API failed without response");
-
-  const candidates = response.candidates;
-  if (!candidates || candidates.length === 0) {
-    throw new Error("Image generation blocked by Gemini safety filters. Try rephrasing the prompt.");
-  }
-
-  const parts = candidates[0]?.content?.parts;
-  if (!parts || parts.length === 0) {
-    throw new Error("No content returned from Gemini API.");
-  }
-
-  const imagePart = parts.find((p) => p.inlineData);
-  if (!imagePart?.inlineData) {
-    const textPart = parts.find((p) => p.text);
-    quarantineModelText(textPart?.text, logger);
-    throw new Error("Model did not return an image");
-  }
-
-  const { data, mimeType } = imagePart.inlineData;
-  if (!data) throw new Error("No image data returned from Gemini API.");
-  const buffer = Buffer.from(data, "base64");
-  return { buffer, base64: data, mimeType: mimeType ?? "image/png" };
+  return extractImages(response, msgs, logger);
 }

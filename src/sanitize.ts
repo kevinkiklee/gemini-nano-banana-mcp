@@ -55,6 +55,7 @@ const SAFE_ERROR_PREFIXES = [
   "Rate limit reached",
   "agy rate limit reached",
   "agy image generation failed",
+  "Not supported:",
 ] as const;
 
 /**
