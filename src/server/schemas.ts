@@ -40,7 +40,7 @@ export const GenerateImageInput = z.object({
   backend: z.enum(["auto", "agy", "api"]).optional().describe(
     "auto (default): Antigravity CLI on the Google AI subscription, falling back to the paid API. " +
       "agy: subscription only (~30–40 s; model, size and google_search are ignored). api: paid Gemini API only. " +
-      "background and svg always use the API.",
+      "background, svg and thinking always use the API.",
   ),
 });
 

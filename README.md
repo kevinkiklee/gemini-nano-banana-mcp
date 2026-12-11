@@ -411,10 +411,10 @@ Generates an image using Google Gemini and returns it inline with a saved file p
 | `google_search` | boolean | `false` | Enable grounded generation via Google Search |
 | `background` | `"auto"` \| `"transparent"` \| `"opaque"` | *(model decides)* | `nb3` only. `transparent` returns an RGBA PNG. |
 | `svg` | boolean | `false` | `nb3` only. Also saves a layered `.svg` next to the PNG preview. Not with `google_search`. |
-| `thinking` | `"minimal"` \| `"medium"` \| `"high"` | *(medium)* | `nb3` only. `high` helps exact text, layout and counts; `minimal` is fastest. Ignored by `agy`. |
+| `thinking` | `"minimal"` \| `"medium"` \| `"high"` | *(medium)* | `nb3` only. `high` helps exact text, layout and counts; `minimal` is fastest. Always uses the API. |
 | `output_dir` | string | `"~/generated-images/"` | Output directory. **Must resolve to a path within `$HOME`** — paths outside `$HOME` (e.g. `/tmp`, `/etc`) are rejected. `~/` is expanded; relative paths are resolved from the current working directory. |
 | `filename` | string | *(auto)* | Custom filename without extension. 1-200 chars; must contain at least one alphanumeric. Path separators, `..`, and control characters are stripped. |
-| `backend` | `"auto"` \| `"agy"` \| `"api"` | `"auto"` | `auto` tries the Antigravity CLI first and falls back to the API. `agy` is subscription-only. `api` is the paid Gemini API only. `background` and `svg` always use the API (`agy` can't do them). |
+| `backend` | `"auto"` \| `"agy"` \| `"api"` | `"auto"` | `auto` tries the Antigravity CLI first and falls back to the API. `agy` is subscription-only. `api` is the paid Gemini API only. `background`, `svg` and `thinking` always use the API (`agy` can't do them). |
 
 Images over 5 MB or 8000 px a side (every 8K image) are saved but not shown inline; the reply says so.
 

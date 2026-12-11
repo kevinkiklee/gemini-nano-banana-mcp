@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { handleGenerateImage } from "../handler.js";
 import { handleEditImage } from "./edit.js";
 import { handleUpscaleImage } from "./upscale.js";
-import { imageResult, MAX_INLINE_BYTES } from "./files.js";
+import { imageResult, MAX_INLINE_BYTES, withSpend } from "./files.js";
 import { RateLimiter } from "../../security.js";
 import { GenerateImageInput, EditImageInput, UpscaleImageInput } from "../schemas.js";
 
@@ -51,6 +51,30 @@ describe("generate_image new options", () => {
     expect(agy).not.toHaveBeenCalled();
     expect(text(r)).toContain("(backend: api)");
     expect(c.interactions.create.mock.calls[0][0].response_format.background).toBe("transparent");
+  });
+
+  it("sends thinking to the API and skips agy under auto", async () => {
+    const c = client([pngPart()]);
+    const agy = vi.fn();
+    const r = await handleGenerateImage(gen({ thinking: "high" }), new RateLimiter(5), () => c, agy);
+    expect(agy).not.toHaveBeenCalled();
+    expect(text(r)).toContain("(backend: api)");
+    expect(c.models.generateContent.mock.calls[0][0].config.thinkingConfig).toEqual({ thinkingLevel: "HIGH" });
+  });
+
+  it("counts an SVG-only reply as one billed image", async () => {
+    const limiter = new RateLimiter(2);
+    const c = client([{ inlineData: { data: b64("<svg/>"), mimeType: "image/svg+xml" } }]);
+    await handleGenerateImage(gen({ svg: true, backend: "api" }), limiter, () => c, null);
+    expect(limiter.check(2)).not.toBeNull();
+  });
+
+  it("withSpend keeps the reserved slots on a local timeout (Google may still bill)", async () => {
+    const limiter = new RateLimiter(10);
+    await expect(withSpend(limiter, 7, () => Promise.reject(new Error("Gemini API timeout after 300s"))))
+      .rejects.toThrow(/timeout/);
+    expect(limiter.check(3)).toBeNull();
+    expect(limiter.check(4)).not.toBeNull();
   });
 
   it("refuses svg on backend agy", async () => {

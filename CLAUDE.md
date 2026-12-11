@@ -36,7 +36,7 @@ Shared libraries in `src/`, server entry points in `src/server/`:
 - `src/agy-throttle.ts` — Serial FIFO queue, post-call spacing (`AGY_MIN_INTERVAL_MS`, default 5s), and hourly cap (`AGY_RATE_LIMIT_PER_HOUR`, default 30) for `agy` subprocesses
 - `src/agy-lock.ts` — Cross-process lockfile (`agy.lock`, stale-PID recovery) and atomic JSON state (`agy-state.json` in `AGY_STATE_DIR`, default `~/.cache/gemini-nano-banana-mcp`)
 - `src/gemini-types.ts` — Gemini API type definitions (options, result, response shapes, GeminiClient)
-- `src/server/server.ts` — `log()`, Zod schema, ToolResult type, `createMcpServer()` factory
+- `src/server/server.ts` — `log()`, ToolResult type, `createMcpServer()` factory registering the four tools
 - `src/server/handler.ts` — `handleGenerateImage()` pure tool handler
 - `src/server/index.ts` — Stdio entry point (local / Claude Code)
 - `src/server/http.ts` — HTTP server setup, auth gate (timing-safe), main entry
@@ -44,7 +44,7 @@ Shared libraries in `src/`, server entry points in `src/server/`:
 - `src/server/http-helpers.ts` — Session registry (with TTL), readBody (1MB limit), json helper
 - `src/server/lifecycle.ts` — Session reaper, graceful shutdown
 
-Tests are colocated per module: `utils.test.ts`, `security.test.ts`, `sanitize.test.ts`, `gemini.test.ts`, `server/server.test.ts`, `server/http.test.ts`, `agy.test.ts`, `server/handler-agy.test.ts`.
+Tests are colocated per module: `utils.test.ts`, `security.test.ts`, `sanitize.test.ts`, `gemini.test.ts`, `server/server.test.ts`, `server/http.test.ts`, `agy.test.ts`, `server/handler-agy.test.ts`, `gemini-edit.test.ts`, `gemini-features.test.ts`, `server/schema.test.ts`, `server/handlers/{features,decompose}.test.ts`.
 
 ## Security invariants
 

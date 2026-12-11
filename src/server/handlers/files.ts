@@ -69,9 +69,12 @@ export async function saveImages(dateDir: string, baseName: string, result: Call
   return paths;
 }
 
-/** Billed output images: every raster image (layers, cutouts). The SVG beside its PNG preview is free. */
+/**
+ * Billed output images: every raster image (layers, cutouts). An SVG beside its
+ * PNG preview isn't counted again, but a successful call always bills at least one.
+ */
 export function billedImages(result: CallGeminiResult): number {
-  return [result, ...(result.extras ?? [])].filter((i) => i.mimeType !== "image/svg+xml").length;
+  return Math.max(1, [result, ...(result.extras ?? [])].filter((i) => i.mimeType !== "image/svg+xml").length);
 }
 
 /**

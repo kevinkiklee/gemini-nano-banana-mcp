@@ -186,4 +186,38 @@ describe("RateLimiter", () => {
     const result = limiter.check();
     expect(result).toMatch(/~1 minutes/);
   });
+
+  it("refuses a request larger than the whole limit, even when empty", () => {
+    expect(new RateLimiter(5).check(6)).toMatch(/more than the 5\/hour limit/);
+  });
+
+  it("reserve takes slots at once and refuses a second that doesn't fit", () => {
+    const limiter = new RateLimiter(10);
+    const a = limiter.reserve(7);
+    expect(typeof a).not.toBe("string");
+    expect(limiter.reserve(7)).toMatch(/^Rate limit reached/);
+  });
+
+  it("settle shrinks or grows the reservation to the billed count, once", () => {
+    const limiter = new RateLimiter(10);
+    const r = limiter.reserve(7);
+    if (typeof r === "string") throw new Error(r);
+    r.settle(3);
+    r.settle(9); // ignored: already settled
+    expect(limiter.check(7)).toBeNull();
+    expect(limiter.check(8)).not.toBeNull();
+    const g = limiter.reserve(1);
+    if (typeof g === "string") throw new Error(g);
+    g.settle(4);
+    expect(limiter.check(3)).toBeNull();
+    expect(limiter.check(4)).not.toBeNull();
+  });
+
+  it("release gives every slot back", () => {
+    const limiter = new RateLimiter(10);
+    const r = limiter.reserve(10);
+    if (typeof r === "string") throw new Error(r);
+    r.release();
+    expect(limiter.check(10)).toBeNull();
+  });
 });

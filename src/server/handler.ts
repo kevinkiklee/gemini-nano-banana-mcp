@@ -46,10 +46,10 @@ export async function handleGenerateImage(
     if (backend === "agy" && !agy) {
       return errorResult("agy backend unavailable: Antigravity CLI not found. Set AGY_BIN or use backend: 'api'.");
     }
-    // agy can't do transparency or SVG; it would silently return a plain image.
-    const apiOnly = svg || (background !== undefined && background !== "auto");
+    // agy can't do transparency, SVG or a thinking level; it would silently ignore them.
+    const apiOnly = svg || thinking !== undefined || (background !== undefined && background !== "auto");
     if (apiOnly && backend === "agy") {
-      return errorResult("Not supported: background and svg need backend 'api' or 'auto'.");
+      return errorResult("Not supported: background, svg and thinking need backend 'api' or 'auto'.");
     }
 
     const dateDir = await makeDateDir(output_dir);
