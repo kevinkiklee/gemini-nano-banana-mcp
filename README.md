@@ -17,7 +17,7 @@ A global MCP (Model Context Protocol) server that gives Claude Code the ability 
 
 ## Prerequisites
 
-- **Node.js** 20+ (via NVM or direct install)
+- **Node.js** 22+ (via NVM or direct install)
 - **pnpm** package manager
 - **Google Gemini API key** — Get one at [Google AI Studio](https://aistudio.google.com/apikey)
 

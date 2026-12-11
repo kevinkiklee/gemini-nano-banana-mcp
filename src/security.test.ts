@@ -220,4 +220,26 @@ describe("RateLimiter", () => {
     r.release();
     expect(limiter.check(10)).toBeNull();
   });
+
+  it("release after settle keeps the billed slots", () => {
+    const limiter = new RateLimiter(10);
+    const r = limiter.reserve(4);
+    if (typeof r === "string") throw new Error(r);
+    r.settle(4);
+    r.release();
+    expect(limiter.check(6)).toBeNull();
+    expect(limiter.check(7)).not.toBeNull();
+  });
+
+  it("release after the slots expired leaves newer slots alone", () => {
+    const limiter = new RateLimiter(10);
+    const r = limiter.reserve(4);
+    if (typeof r === "string") throw new Error(r);
+    vi.advanceTimersByTime(61 * 60 * 1000);
+    expect(limiter.check()).toBeNull(); // prunes the expired reservation
+    limiter.record(3);
+    r.release();
+    expect(limiter.check(7)).toBeNull();
+    expect(limiter.check(8)).not.toBeNull();
+  });
 });

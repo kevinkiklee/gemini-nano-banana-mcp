@@ -39,7 +39,7 @@
     "url": "https://github.com/kevinkiklee/gemini-nano-banana-mcp/issues"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "dependencies": {
     "@google/genai": "^3.9.0",
