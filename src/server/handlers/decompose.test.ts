@@ -46,7 +46,7 @@ describe("decompose_image", () => {
 
   it("saves every layer, background first, as PNG via nb3 with high thinking", async () => {
     const c = client(4);
-    const r = await handleDecomposeImage(params(), new RateLimiter(5), () => c);
+    const r = await handleDecomposeImage(params(), new RateLimiter(20), () => c);
     const p = c.interactions.create.mock.calls[0][0];
     expect(p.model).toBe("gemini-nano-banana-3");
     expect(p.response_format).toEqual({ type: "image", image_size: "2K", mime_type: "image/png" });
@@ -57,7 +57,7 @@ describe("decompose_image", () => {
 
   it("asks for transparency only in objects mode", async () => {
     const c = client(2);
-    await handleDecomposeImage(params({ mode: "objects", subjects: "the mug, the spoon" }), new RateLimiter(5), () => c);
+    await handleDecomposeImage(params({ mode: "objects", subjects: "the mug, the spoon" }), new RateLimiter(20), () => c);
     const p = c.interactions.create.mock.calls[0][0];
     expect(p.response_format.background).toBe("transparent");
     expect(p.input[1].text).toContain("the mug, the spoon");
@@ -87,6 +87,31 @@ describe("decompose_image", () => {
     const maps = client(1);
     await handleDecomposeImage(params({ mode: "depth" }), limiter, () => maps);
     expect(maps.interactions.create).toHaveBeenCalledOnce();
+  });
+
+  it("lets only one of two concurrent layer calls through when 7 slots remain", async () => {
+    const limiter = new RateLimiter(20);
+    limiter.record(13);
+    const [a, b] = await Promise.all([
+      handleDecomposeImage(params(), limiter, () => client(3)),
+      handleDecomposeImage(params(), limiter, () => client(3)),
+    ]);
+    expect([a, b].filter((r) => r.isError)).toHaveLength(1);
+    expect(limiter.check(4)).toBeNull(); // settled to 3 billed, 4 left
+    expect(limiter.check(5)).not.toBeNull();
+  });
+
+  it("gives slots back when the API call fails", async () => {
+    const limiter = new RateLimiter(20);
+    const c = { models: { generateContent: vi.fn() }, interactions: { create: vi.fn().mockRejectedValue(new Error("boom")) } };
+    const r = await handleDecomposeImage(params(), limiter, () => c);
+    expect(r.isError).toBe(true);
+    expect(limiter.check(20)).toBeNull();
+  });
+
+  it("refuses a mode that needs more slots than the hourly limit, with a clear message", async () => {
+    const r = await handleDecomposeImage(params(), new RateLimiter(5), () => client(2));
+    expect(text(r)).toContain("more than the 5/hour limit");
   });
 
   it("caps subjects in the layers and objects prompts", () => {

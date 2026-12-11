@@ -9,7 +9,7 @@ import { AgyRateLimitError } from "../agy-throttle.js";
 import { safeErrorMessage } from "../sanitize.js";
 import { log } from "./server.js";
 import type { GenerateImageParams, ToolResult } from "./server.js";
-import { makeDateDir, saveImages, imageResult, billedImages } from "./handlers/files.js";
+import { makeDateDir, saveImages, imageResult, withSpend } from "./handlers/files.js";
 
 const errorResult = (text: string): ToolResult => ({
   isError: true as const,
@@ -71,23 +71,17 @@ export async function handleGenerateImage(
     }
 
     if (!image) {
-      const rateLimitMsg = rateLimiter.check();
-      if (rateLimitMsg) {
-        log("warn", "Rate limit hit");
-        return errorResult(rateLimitMsg);
-      }
       const modelId = MODEL_MAP[model];
       log("info", `Generating image: model=${model} (${modelId}), size=${size}, aspect_ratio=${aspect_ratio}` +
         `${background ? `, background=${background}` : ""}${svg ? ", svg" : ""}`);
-      image = await callGemini(
+      // Slots are taken before the call and settled as soon as it returns:
+      // Google has billed by then, so a later local failure still counts.
+      image = await withSpend(rateLimiter, 1, () => callGemini(
         prompt,
         { modelId, aspectRatio: aspect_ratio, imageSize: size, googleSearch: google_search, background, svg, thinking },
         getGeminiClient(),
         log,
-      );
-      // Record the slot as soon as the API call succeeds — Google already
-      // consumed quota, so any later local failure must still count.
-      rateLimiter.record(billedImages(image));
+      ));
     }
 
     const paths = await saveImages(dateDir, baseName, image);

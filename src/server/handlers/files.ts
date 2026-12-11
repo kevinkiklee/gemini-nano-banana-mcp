@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { expandTilde, validateOutputDir, mimeToExtension, getUniqueFilepath } from "../../utils.js";
 import { detectMimeType, getImageDimensions } from "../../image-meta.js";
 import type { CallGeminiResult } from "../../gemini.js";
+import type { RateLimiter } from "../../security.js";
 import type { ToolResult } from "../server.js";
 
 const HOME = homedir();
@@ -71,6 +72,31 @@ export async function saveImages(dateDir: string, baseName: string, result: Call
 /** Billed output images: every raster image (layers, cutouts). The SVG beside its PNG preview is free. */
 export function billedImages(result: CallGeminiResult): number {
   return [result, ...(result.extras ?? [])].filter((i) => i.mimeType !== "image/svg+xml").length;
+}
+
+/**
+ * Run a paid API call under the spend limiter: reserve `maxSlots` atomically
+ * (throws the allowlisted "Rate limit reached" message if they don't fit),
+ * then settle to the billed image count. A failed call gives its slots back,
+ * except a local timeout: Google may still finish and bill it.
+ */
+export async function withSpend<T extends CallGeminiResult>(
+  limiter: RateLimiter,
+  maxSlots: number,
+  call: () => Promise<T>,
+): Promise<T> {
+  const r = limiter.reserve(maxSlots);
+  if (typeof r === "string") throw new Error(r);
+  let result: T;
+  try {
+    result = await call();
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("Gemini API timeout")) r.settle(maxSlots);
+    else r.release();
+    throw err;
+  }
+  r.settle(billedImages(result));
+  return result;
 }
 
 function canInline(result: CallGeminiResult): boolean {

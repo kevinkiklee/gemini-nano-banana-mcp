@@ -9,7 +9,7 @@ import { callGeminiDecompose, maxDecomposeOutputs } from "../../gemini-decompose
 import { safeErrorMessage } from "../../sanitize.js";
 import { log } from "../server.js";
 import type { DecomposeImageParams, ToolResult } from "../server.js";
-import { readInputImage, makeDateDir, saveImages, imageResult, billedImages } from "./files.js";
+import { readInputImage, makeDateDir, saveImages, imageResult, withSpend } from "./files.js";
 
 const errorResult = (text: string): ToolResult => ({
   isError: true as const,
@@ -50,13 +50,12 @@ export async function handleDecomposeImage(
     const baseName = sanitizeFilename(filename ?? `${path.parse(input.resolved).name}-${mode}`);
     log("info", `Decomposing image: mode=${mode}, size=${size}, input=${input.resolved}`);
 
-    const result = await callGeminiDecompose(
+    const result = await withSpend(rateLimiter, maxDecomposeOutputs(mode), () => callGeminiDecompose(
       { base64Data: input.buffer.toString("base64"), mimeType: input.mimeType },
       { mode, subjects, imageSize: size, thinking },
       getGeminiClient(),
       log,
-    );
-    rateLimiter.record(billedImages(result));
+    ));
 
     const paths = await saveImages(dateDir, baseName, result);
     log("info", `Decomposed images saved: ${paths.join(", ")}`);

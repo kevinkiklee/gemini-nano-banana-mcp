@@ -9,7 +9,7 @@ import { callGeminiEdit } from "../../gemini-edit.js";
 import { safeErrorMessage } from "../../sanitize.js";
 import { log } from "../server.js";
 import type { UpscaleImageParams, ToolResult } from "../server.js";
-import { readInputImage, makeDateDir, saveImages, imageResult, billedImages } from "./files.js";
+import { readInputImage, makeDateDir, saveImages, imageResult, withSpend } from "./files.js";
 
 const errorResult = (text: string): ToolResult => ({
   isError: true as const,
@@ -36,13 +36,12 @@ export async function handleUpscaleImage(
     const baseName = sanitizeFilename(filename ?? `${stem}-${size.toLowerCase()}`);
     log("info", `Upscaling image: size=${size}, input=${input.resolved}`);
 
-    const result = await callGeminiEdit(
+    const result = await withSpend(rateLimiter, 1, () => callGeminiEdit(
       { images: [{ base64Data: input.buffer.toString("base64"), mimeType: input.mimeType }] },
       { modelId: MODEL_MAP.nb3, imageSize: size, upscale: true },
       getGeminiClient(),
       log,
-    );
-    rateLimiter.record(billedImages(result));
+    ));
 
     const paths = await saveImages(dateDir, baseName, result);
     log("info", `Upscaled image saved: ${paths.join(", ")}`);
