@@ -10,6 +10,7 @@ import {
 } from "../utils.js";
 import { callGemini, MODEL_MAP, type GeminiClient, type CallGeminiResult } from "../gemini.js";
 import type { AgyGenerator } from "../agy.js";
+import { AgyRateLimitError } from "../agy-throttle.js";
 import { safeErrorMessage } from "../sanitize.js";
 import { log } from "./server.js";
 import type { GenerateImageParams, ToolResult } from "./server.js";
@@ -26,9 +27,9 @@ const errorResult = (text: string): ToolResult => ({
  * The `rateLimiter`, `getGeminiClient` and `agy` deps are injected so tests
  * can provide fakes. Production wiring happens in `createMcpServer`.
  *
- * Backends: `agy` uses the Antigravity CLI (subscription quota), `api` the
- * metered Gemini API, `auto` tries agy and falls back to the API. The rate
- * limiter guards API spend only.
+ * Backends: `agy` uses the Antigravity CLI (subscription quota, serialized +
+ * capped via `agy-throttle.ts`), `api` the metered Gemini API, `auto` tries
+ * agy and falls back to the API. `rateLimiter` guards API spend only.
  */
 export async function handleGenerateImage(
   params: GenerateImageParams,
@@ -71,7 +72,10 @@ export async function handleGenerateImage(
         used = "agy";
       } catch (err: unknown) {
         log("warn", `agy failed: ${err instanceof Error ? err.message : String(err)}`);
-        if (backend === "agy") throw new Error("agy image generation failed. Check server logs or use backend: 'api'.");
+        if (backend === "agy") {
+          if (err instanceof AgyRateLimitError) throw err;
+          throw new Error("agy image generation failed. Check server logs or use backend: 'api'.");
+        }
       }
     }
 

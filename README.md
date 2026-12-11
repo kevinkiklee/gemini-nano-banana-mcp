@@ -391,6 +391,9 @@ GEMINI_API_KEY=<key> MCP_AUTH_TOKEN=<secret> PORT=3000 node dist/server/http.js
 | `IMAGE_BACKEND` | No | — | Set to `api` to disable the Antigravity CLI backend entirely |
 | `AGY_BIN` | No | auto | Path to the `agy` binary (default: `~/.local/bin/agy`, then Homebrew paths) |
 | `AGY_BRAIN_DIR` | No | `~/.gemini/antigravity-cli/brain` | Where agy writes per-conversation output |
+| `AGY_RATE_LIMIT_PER_HOUR` | No | `30` | Max `agy` invocations per rolling hour (shared across local stdio processes) |
+| `AGY_MIN_INTERVAL_MS` | No | `5000` | Minimum pause (ms) after a finished `agy` call before starting the next |
+| `AGY_STATE_DIR` | No | `~/.cache/gemini-nano-banana-mcp` | Directory for the shared `agy.lock` and `agy-state.json` throttle files |
 
 ## Tool Reference
 
@@ -415,7 +418,8 @@ If the Antigravity CLI (`agy`) is installed and signed in, `generate_image` runs
 
 - **Speed:** about 30–40 s per image.
 - **Parameters:** `aspect_ratio` goes into agy's prompt (16:9 came back 1376×768 in testing); `model`, `size` and `google_search` are ignored.
-- **Fallback:** with `backend: "auto"`, any agy failure falls back to the API. The reply ends with `(backend: agy)` or `(backend: api)`, so callers can see when a fallback cost money. The rate limiter applies only to API calls.
+- **Throttling:** `agy` calls share a cross-process lockfile (`agy.lock`, with stale-PID recovery) and atomic state file (`agy-state.json`) in `~/.cache/gemini-nano-banana-mcp` (override via `AGY_STATE_DIR`), enforcing 1 `agy` subprocess at a time across all Claude Code sessions, a 5 s post-call pause (`AGY_MIN_INTERVAL_MS`), and a rolling 30/hour attempt cap (`AGY_RATE_LIMIT_PER_HOUR`).
+- **Fallback:** with `backend: "auto"`, any agy failure (including hitting the agy hourly cap) falls back to the API, which has its own `RATE_LIMIT_PER_HOUR` cap. The reply ends with `(backend: agy)` or `(backend: api)`, so callers can see when a fallback cost money. With `backend: "agy"`, hitting the cap returns an error without calling the API.
 - **Lockdown:** each run uses `--sandbox` and a `--settings` override (`toolPermission: request-review`, no non-workspace access, deny rules for `command(*)`, `mcp(*)`, `read_url(*)` and `execute_url(*)`), so it can't run commands, call MCP servers or fetch URLs even when your agy config auto-approves tools. Deny rules are used because `--settings` merges permission lists: an empty allow list would not clear yours.
 - **Output handling:** the server reads only `conversation_id` from agy's JSON output and never returns agy's reply text.
 - **Scope:** stdio only. HTTP mode (`pnpm serve`) always uses the API, so remote clients can't spend the host's subscription. `edit_image` always uses the API.
@@ -484,6 +488,8 @@ src/
   sanitize.ts           quarantineModelText + safeErrorMessage (untrusted-output filters)
   gemini.ts             MODEL_MAP, callGemini wrapper, lazy client singleton, resetClient
   agy.ts                Antigravity CLI backend: run agy -p, wait for the image in its brain dir
+  agy-throttle.ts       Serial FIFO queue, post-call spacing, and hourly cap for agy subprocesses
+  agy-lock.ts           Cross-process lockfile (stale-PID recovery) + atomic throttle state store
   gemini-types.ts       Gemini API type definitions
   utils.test.ts
   security.test.ts

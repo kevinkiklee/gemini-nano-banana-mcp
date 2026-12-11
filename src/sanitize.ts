@@ -53,6 +53,7 @@ const SAFE_ERROR_PREFIXES = [
   "Unsupported image format",
   "Too many filename collisions",
   "Rate limit reached",
+  "agy rate limit reached",
   "agy image generation failed",
 ] as const;
 

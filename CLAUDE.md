@@ -26,6 +26,8 @@ Shared libraries in `src/`, server entry points in `src/server/`:
 - `src/gemini.ts` — MODEL_MAP, MODEL_KEYS, callGemini wrapper, lazy client singleton, resetClient
 - `src/gemini-retry.ts` — isTransientError, isOverloaded, backoffDelayMs, MAX_ATTEMPTS (retry primitives)
 - `src/agy.ts` — Antigravity CLI backend (`callAgy`, `resolveAgyBin`): subscription-quota images via agy's `image-generator` subagent; `generate_image` `backend: auto` tries it first, then the API
+- `src/agy-throttle.ts` — Serial FIFO queue, post-call spacing (`AGY_MIN_INTERVAL_MS`, default 5s), and hourly cap (`AGY_RATE_LIMIT_PER_HOUR`, default 30) for `agy` subprocesses
+- `src/agy-lock.ts` — Cross-process lockfile (`agy.lock`, stale-PID recovery) and atomic JSON state (`agy-state.json` in `AGY_STATE_DIR`, default `~/.cache/gemini-nano-banana-mcp`)
 - `src/gemini-types.ts` — Gemini API type definitions (options, result, response shapes, GeminiClient)
 - `src/server/server.ts` — `log()`, Zod schema, ToolResult type, `createMcpServer()` factory
 - `src/server/handler.ts` — `handleGenerateImage()` pure tool handler

@@ -8,6 +8,8 @@ import { getClient, MODEL_KEYS, type GeminiClient } from "../gemini.js";
 import { handleGenerateImage } from "./handler.js";
 import { handleEditImage } from "./handlers/edit.js";
 import { resolveAgyBin, makeAgyGenerator, type AgyGenerator } from "../agy.js";
+import { createFileStore, resolveAgyStateDir } from "../agy-lock.js";
+import { agyThrottleOptionsFromEnv, throttleAgy } from "../agy-throttle.js";
 
 // ---------------------------------------------------------------------------
 // Logging
@@ -102,7 +104,12 @@ export function createMcpServer(deps: ServerDeps = {}): McpServer {
   const rateLimiter = new RateLimiter(rateLimitPerHour);
   const getGeminiClient = deps.getClient ?? getClient;
   const agyBin = deps.agy === undefined && process.env.IMAGE_BACKEND !== "api" ? resolveAgyBin() : null;
-  const agy = deps.agy !== undefined ? deps.agy : agyBin ? makeAgyGenerator(agyBin) : null;
+  const agyOpts = agyThrottleOptionsFromEnv();
+  const agy = deps.agy !== undefined
+    ? deps.agy
+    : agyBin
+      ? throttleAgy(makeAgyGenerator(agyBin), { ...agyOpts, store: createFileStore(resolveAgyStateDir()) })
+      : null;
   const server = new McpServer({ name: "gemini-nano-banana", version: "1.0.0" });
 
   server.registerTool(
@@ -129,6 +136,7 @@ export function createMcpServer(deps: ServerDeps = {}): McpServer {
     (params) => handleEditImage(params, rateLimiter, getGeminiClient),
   );
 
-  log("info", `MCP server created (rate limit: ${rateLimitPerHour}/hour, agy: ${agy ? "on" : "off"})`);
+  const agyInfo = !agy ? "off" : deps.agy === undefined ? `on (${agyOpts.limitPerHour}/hour, serial)` : "on";
+  log("info", `MCP server created (rate limit: ${rateLimitPerHour}/hour, agy: ${agyInfo})`);
   return server;
 }

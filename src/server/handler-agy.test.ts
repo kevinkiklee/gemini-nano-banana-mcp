@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { handleGenerateImage } from "./handler.js";
 import { createMcpServer, type GenerateImageParams } from "./server.js";
 import { RateLimiter } from "../security.js";
+import { AgyRateLimitError } from "../agy-throttle.js";
 import type { GeminiClient } from "../gemini.js";
 
 let stderrSpy: ReturnType<typeof vi.spyOn>;
@@ -72,6 +73,22 @@ describe("handleGenerateImage — agy backend", () => {
     expect(r.isError).toBe(true);
     expect(text(r)).toContain("Rate limit");
   });
+  it("auto falls back to the API when agy hits its rate limit", async () => {
+    const client = apiClient();
+    const agyLimited = vi.fn(async () => { throw new AgyRateLimitError(10, 42); });
+    const r = await handleGenerateImage(params(), new RateLimiter(5), () => client, agyLimited);
+    expect(r.isError).toBeUndefined();
+    expect(text(r)).toMatch(/\(backend: api\)$/);
+    expect(client.models.generateContent).toHaveBeenCalledOnce();
+  });
+  it("agy-only surfaces the agy rate limit error without calling the API", async () => {
+    const client = apiClient();
+    const agyLimited = vi.fn(async () => { throw new AgyRateLimitError(10, 42); });
+    const r = await handleGenerateImage(params({ backend: "agy" }), new RateLimiter(5), () => client, agyLimited);
+    expect(r.isError).toBe(true);
+    expect(text(r)).toContain("agy rate limit reached (10/hour)");
+    expect(client.models.generateContent).not.toHaveBeenCalled();
+  });
 });
 
 describe("createMcpServer — agy wiring", () => {
@@ -80,15 +97,20 @@ describe("createMcpServer — agy wiring", () => {
     expect(createMcpServer({ agy: null })).toBeDefined();
   });
   it("auto-detects agy from AGY_BIN unless IMAGE_BACKEND=api", () => {
-    const prev = { backend: process.env.IMAGE_BACKEND, bin: process.env.AGY_BIN };
+    const prev = {
+      backend: process.env.IMAGE_BACKEND,
+      bin: process.env.AGY_BIN,
+      limit: process.env.AGY_RATE_LIMIT_PER_HOUR,
+    };
     const fakeBin = path.join(sandbox, "agy");
     fs.writeFileSync(fakeBin, "");
     const lastLog = () => String(stderrSpy.mock.calls.at(-1)?.[0]);
     try {
       process.env.AGY_BIN = fakeBin;
       process.env.IMAGE_BACKEND = "auto";
+      process.env.AGY_RATE_LIMIT_PER_HOUR = "6";
       createMcpServer();
-      expect(lastLog()).toContain("agy: on");
+      expect(lastLog()).toContain("agy: on (6/hour, serial)");
       process.env.IMAGE_BACKEND = "api";
       createMcpServer();
       expect(lastLog()).toContain("agy: off");
@@ -99,6 +121,7 @@ describe("createMcpServer — agy wiring", () => {
     } finally {
       process.env.IMAGE_BACKEND = prev.backend;
       if (prev.bin === undefined) delete process.env.AGY_BIN; else process.env.AGY_BIN = prev.bin;
+      if (prev.limit === undefined) delete process.env.AGY_RATE_LIMIT_PER_HOUR; else process.env.AGY_RATE_LIMIT_PER_HOUR = prev.limit;
     }
   });
 });
